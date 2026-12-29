@@ -1,0 +1,2631 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper" data-density="default">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Python while 循环与迭代机制专论：语法、形式化语义、CPython 实现与 for 对比分析</title>
+  <style>
+    /* ==========================================================================
+       1. DESIGN TOKENS — MODERN ACADEMIC MONOGRAPH (STRICTLY FLAT, ZERO RADIUS)
+       ========================================================================== */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+    }
+
+    :root, [data-theme="paper"] {
+      --bg-page: #F9F8F5;
+      --bg-sidebar: #F2F0EB;
+      --bg-surface: #FFFFFF;
+      --bg-code: #F4F3EE;
+      --bg-subtle: #EFEDE6;
+      --bg-hi-line: #EBF0F7;
+      --bg-hi-warn: #F9ECED;
+      --bg-hi-ok: #EAF3EE;
+      --bg-hi-mut: #FBF3DF;
+
+      --ink: #1A1A19;
+      --ink-secondary: #4D4C48;
+      --ink-muted: #6E6C65;
+      --line: #D4D1C7;
+      --line-soft: #E2DFD7;
+      --line-heavy: #1A1A19;
+
+      --accent-blue: #1C3D6E;
+      --accent-red: #8C1D24;
+      --accent-green: #1E563B;
+      --accent-amber: #7D5112;
+
+      --syn-kw: #1C3D6E;
+      --syn-str: #1E563B;
+      --syn-num: #8C1D24;
+      --syn-cm: #737067;
+      --syn-fn: #4E346E;
+      --syn-op: #6E3B18;
+
+      --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, "Times New Roman", serif;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", "Consolas", monospace;
+    }
+
+    [data-theme="night"] {
+      --bg-page: #131416;
+      --bg-sidebar: #181A1E;
+      --bg-surface: #1C1E22;
+      --bg-code: #0F1012;
+      --bg-subtle: #23262B;
+      --bg-hi-line: #1E2A3A;
+      --bg-hi-warn: #331F22;
+      --bg-hi-ok: #192C23;
+      --bg-hi-mut: #332B1A;
+
+      --ink: #E5E3DD;
+      --ink-secondary: #A3A096;
+      --ink-muted: #7F7C73;
+      --line: #2F3238;
+      --line-soft: #26292E;
+      --line-heavy: #B8B5AC;
+
+      --accent-blue: #7DA6DE;
+      --accent-red: #E07E83;
+      --accent-green: #6DB891;
+      --accent-amber: #D6A962;
+
+      --syn-kw: #7DA6DE;
+      --syn-str: #6DB891;
+      --syn-num: #E07E83;
+      --syn-cm: #7A7D85;
+      --syn-fn: #B89AD9;
+      --syn-op: #D6A962;
+    }
+
+    [data-density="compact"] { --base-fs: 13px; --cell-pad: 4px 8px; }
+    [data-density="default"] { --base-fs: 14px; --cell-pad: 6px 10px; }
+    [data-density="standard"] { --base-fs: 14.5px; --cell-pad: 7px 11px; }
+
+    html {
+      scroll-behavior: smooth;
+      font-size: var(--base-fs);
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: var(--font-serif);
+      background: var(--bg-page);
+      color: var(--ink);
+      line-height: 1.62;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ==========================================================================
+       2. CHROME: FIXED TOP BAR (38px) & LEFT DECIMAL TOC (236px)
+       ========================================================================== */
+    .topbar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 38px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      z-index: 300;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+
+    .progress-rail {
+      position: fixed;
+      top: 37px; left: 0;
+      height: 1px;
+      width: 0%;
+      background: var(--accent-blue);
+      z-index: 310;
+    }
+
+    .topbar-left, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+    }
+
+    .doc-id {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink);
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .tb-btn {
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      background: transparent;
+      border: 1px solid transparent;
+      padding: 2px 6px;
+      cursor: pointer;
+    }
+
+    .tb-btn:hover {
+      color: var(--ink);
+      border-color: var(--line);
+      background: var(--bg-subtle);
+    }
+
+    #btnTocToggle { display: none; }
+
+    .sidebar {
+      position: fixed;
+      top: 38px; left: 0; bottom: 0;
+      width: 236px;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      z-index: 250;
+      font-family: var(--font-sans);
+    }
+
+    .sidebar-search {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .sidebar-search input {
+      width: 100%;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      padding: 4px 7px;
+      background: var(--bg-surface);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      outline: none;
+    }
+
+    .sidebar-search input:focus {
+      border-color: var(--accent-blue);
+    }
+
+    .toc-nav {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 0 24px;
+    }
+
+    .toc-item {
+      display: block;
+      padding: 3.5px 14px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+      text-decoration: none;
+      border-left: 2px solid transparent;
+      line-height: 1.4;
+    }
+
+    .toc-item.lvl-1 {
+      font-weight: 600;
+      color: var(--ink);
+      margin-top: 6px;
+      font-size: 12px;
+    }
+
+    .toc-item.lvl-2 {
+      padding-left: 26px;
+      font-size: 11.5px;
+    }
+
+    .toc-item:hover {
+      color: var(--accent-blue);
+      background: var(--bg-subtle);
+    }
+
+    .toc-item.active {
+      color: var(--accent-blue);
+      border-left-color: var(--accent-blue);
+      background: var(--bg-surface);
+      font-weight: 600;
+    }
+
+    .toc-item.hidden { display: none; }
+
+    /* ==========================================================================
+       3. MAIN MONOGRAPH READING COLUMN
+       ========================================================================== */
+    .main {
+      margin-top: 38px;
+      margin-left: 236px;
+      padding: 28px 36px 72px;
+    }
+
+    .container {
+      max-width: 1020px;
+      margin: 0 auto;
+    }
+
+    /* Paper Header */
+    .paper-header {
+      border-bottom: 1.5px solid var(--line-heavy);
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+    }
+
+    .paper-kicker {
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--accent-blue);
+      margin-bottom: 6px;
+    }
+
+    .paper-title {
+      font-family: var(--font-serif);
+      font-size: 23px;
+      font-weight: 700;
+      line-height: 1.3;
+      margin: 0 0 6px;
+      color: var(--ink);
+    }
+
+    .paper-subtitle {
+      font-family: var(--font-serif);
+      font-style: italic;
+      font-size: 14px;
+      color: var(--ink-secondary);
+      margin: 0 0 10px;
+    }
+
+    .paper-meta {
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+
+    .abstract-box {
+      border-top: 1px solid var(--line-heavy);
+      border-bottom: 1px solid var(--line-heavy);
+      padding: 10px 14px;
+      margin-bottom: 22px;
+      background: var(--bg-surface);
+      font-size: 13px;
+      line-height: 1.58;
+    }
+
+    .abstract-label {
+      font-family: var(--font-sans);
+      font-weight: 700;
+      font-size: 12px;
+      color: var(--ink);
+      margin-right: 6px;
+    }
+
+    .keywords {
+      margin-top: 6px;
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+    }
+
+    /* Headings */
+    section.chapter {
+      margin-top: 32px;
+      scroll-margin-top: 48px;
+    }
+
+    h2.ch-title {
+      font-family: var(--font-serif);
+      font-size: 18px;
+      font-weight: 700;
+      border-bottom: 1.5px solid var(--line-heavy);
+      padding-bottom: 4px;
+      margin: 0 0 12px;
+      color: var(--ink);
+    }
+
+    h3.sec-title {
+      font-family: var(--font-serif);
+      font-size: 15px;
+      font-weight: 700;
+      margin: 20px 0 8px;
+      color: var(--accent-blue);
+      scroll-margin-top: 48px;
+    }
+
+    h4.sub-title {
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 700;
+      margin: 12px 0 6px;
+      color: var(--ink);
+    }
+
+    p {
+      margin: 0 0 0.7em;
+      text-align: justify;
+    }
+
+    ul, ol {
+      margin: 0 0 0.75em;
+      padding-left: 20px;
+    }
+
+    li {
+      margin-bottom: 3px;
+    }
+
+    /* Inline Code & Math */
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.9em;
+      font-variant-numeric: tabular-nums;
+      background: var(--bg-code);
+      padding: 0 3px;
+      border: 1px solid var(--line-soft);
+      color: var(--ink);
+    }
+
+    .math-block {
+      font-family: var(--font-serif);
+      background: var(--bg-surface);
+      border-left: 2px solid var(--accent-blue);
+      border-top: 1px solid var(--line-soft);
+      border-bottom: 1px solid var(--line-soft);
+      border-right: 1px solid var(--line-soft);
+      padding: 8px 14px;
+      margin: 8px 0 12px;
+      font-size: 13.5px;
+      overflow-x: auto;
+      line-height: 1.7;
+    }
+
+    .math-mono {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+    }
+
+    /* Callout / Theorem Box */
+    .note-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--line);
+      border-left: 2px solid var(--accent-red);
+      padding: 8px 12px;
+      margin: 10px 0 12px;
+      font-size: 13px;
+    }
+
+    .note-box.blue { border-left-color: var(--accent-blue); }
+    .note-box.green { border-left-color: var(--accent-green); }
+
+    .note-title {
+      font-family: var(--font-sans);
+      font-weight: 700;
+      font-size: 12px;
+      margin-bottom: 3px;
+      color: var(--ink);
+    }
+
+    /* ==========================================================================
+       4. CODE BLOCKS WITH LIGHTWEIGHT ACADEMIC HIGHLIGHTING
+       ========================================================================== */
+    .code-box {
+      background: var(--bg-code);
+      border-left: 2px solid var(--accent-blue);
+      border-top: 1px solid var(--line-soft);
+      border-right: 1px solid var(--line-soft);
+      border-bottom: 1px solid var(--line-soft);
+      margin: 8px 0 12px;
+      position: relative;
+    }
+
+    .code-box.bad { border-left-color: var(--accent-red); }
+    .code-box.good { border-left-color: var(--accent-green); }
+
+    .code-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 3px 8px;
+      border-bottom: 1px solid var(--line-soft);
+      font-family: var(--font-sans);
+      font-size: 11px;
+      color: var(--ink-muted);
+      background: var(--bg-subtle);
+    }
+
+    .copy-btn {
+      font-family: var(--font-sans);
+      font-size: 11px;
+      color: var(--ink-secondary);
+      background: transparent;
+      border: 1px solid var(--line);
+      padding: 1px 6px;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover {
+      color: var(--ink);
+      background: var(--bg-surface);
+    }
+
+    .code-box pre {
+      margin: 0;
+      padding: 8px 10px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.5;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+    }
+
+    .code-box pre code {
+      background: transparent;
+      border: none;
+      padding: 0;
+      font-size: inherit;
+    }
+
+    .kw { color: var(--syn-kw); font-weight: 600; }
+    .str { color: var(--syn-str); }
+    .num { color: var(--syn-num); }
+    .cm { color: var(--syn-cm); font-style: italic; }
+    .fn { color: var(--syn-fn); }
+    .op { color: var(--syn-op); font-weight: 600; }
+
+    /* ==========================================================================
+       5. LATEX BOOKTABS THREE-LINE TABLES
+       ========================================================================== */
+    .table-wrap {
+      overflow-x: auto;
+      margin: 8px 0 14px;
+    }
+
+    table.booktabs {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--bg-surface);
+      border-top: 1.5px solid var(--line-heavy);
+      border-bottom: 1.5px solid var(--line-heavy);
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    table.booktabs thead th {
+      font-family: var(--font-sans);
+      font-weight: 700;
+      font-size: 12px;
+      text-align: left;
+      padding: var(--cell-pad);
+      border-bottom: 1px solid var(--line-heavy);
+      color: var(--ink);
+      background: var(--bg-surface);
+      vertical-align: bottom;
+    }
+
+    table.booktabs tbody td {
+      padding: var(--cell-pad);
+      border-bottom: 1px solid var(--line-soft);
+      vertical-align: top;
+      line-height: 1.48;
+    }
+
+    table.booktabs tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    .table-cap, .fig-cap {
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      margin: 4px 0 10px;
+      text-align: left;
+    }
+
+    .table-cap strong, .fig-cap strong {
+      color: var(--ink);
+    }
+
+    /* Figures */
+    .fig-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--line);
+      padding: 12px;
+      margin: 10px 0 6px;
+      overflow-x: auto;
+    }
+
+    /* Grid utilities */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    /* Tags (flat hairline, academic) */
+    .tag {
+      display: inline-block;
+      font-family: var(--font-sans);
+      font-size: 11px;
+      padding: 0 5px;
+      border: 1px solid var(--line);
+      color: var(--ink-secondary);
+      background: var(--bg-surface);
+    }
+
+    .tag.blue { color: var(--accent-blue); border-color: var(--accent-blue); }
+    .tag.red { color: var(--accent-red); border-color: var(--accent-red); }
+    .tag.green { color: var(--accent-green); border-color: var(--accent-green); }
+
+    /* ==========================================================================
+       6. INTERACTIVE CONTROLS (TABS, SLIDERS, DEBUGGER, DECISION, QUIZ)
+       ========================================================================== */
+    .tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0;
+      border-bottom: 1px solid var(--line-heavy);
+      margin-bottom: 10px;
+      font-family: var(--font-sans);
+    }
+
+    .tab-btn {
+      font-family: var(--font-sans);
+      font-size: 12px;
+      padding: 5px 10px;
+      background: transparent;
+      color: var(--ink-secondary);
+      border: 1px solid transparent;
+      border-bottom: none;
+      cursor: pointer;
+      margin-bottom: -1px;
+    }
+
+    .tab-btn:hover { color: var(--ink); background: var(--bg-subtle); }
+
+    .tab-btn.active {
+      color: var(--accent-blue);
+      background: var(--bg-surface);
+      border-color: var(--line-heavy);
+      border-bottom: 1px solid var(--bg-surface);
+      font-weight: 600;
+    }
+
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 10px;
+      font-family: var(--font-sans);
+    }
+
+    .act-btn {
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      padding: 3px 9px;
+      background: var(--bg-surface);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      cursor: pointer;
+    }
+
+    .act-btn:hover:not(:disabled) {
+      border-color: var(--accent-blue);
+      color: var(--accent-blue);
+    }
+
+    .act-btn.active, .act-btn.primary {
+      background: var(--accent-blue);
+      color: #FFFFFF;
+      border-color: var(--accent-blue);
+    }
+
+    [data-theme="night"] .act-btn.active,
+    [data-theme="night"] .act-btn.primary {
+      color: #131416;
+      font-weight: 600;
+    }
+
+    .act-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    /* Desugaring diff highlight lines */
+    .dline { display: block; padding: 0 4px; }
+    .dline.added { background: var(--bg-hi-line); border-left: 2px solid var(--accent-blue); }
+    .dline.crit { background: var(--bg-hi-warn); border-left: 2px solid var(--accent-red); }
+
+    /* Scenario List */
+    .sc-layout {
+      display: grid;
+      grid-template-columns: 230px 1fr;
+      gap: 12px;
+    }
+
+    .sc-list {
+      border: 1px solid var(--line);
+      background: var(--bg-surface);
+      max-height: 360px;
+      overflow-y: auto;
+    }
+
+    .sc-item {
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 6px 9px;
+      border: none;
+      border-bottom: 1px solid var(--line-soft);
+      background: transparent;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .sc-item:hover { background: var(--bg-subtle); }
+    .sc-item.active {
+      background: var(--bg-hi-line);
+      color: var(--accent-blue);
+      font-weight: 600;
+      border-left: 2px solid var(--accent-blue);
+    }
+
+    /* Decision Engine */
+    .dec-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 12px;
+    }
+
+    .dec-q {
+      border-bottom: 1px solid var(--line-soft);
+      padding: 6px 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+
+    .dec-opts {
+      display: inline-flex;
+      flex-shrink: 0;
+    }
+
+    .dec-opts button {
+      font-family: var(--font-sans);
+      font-size: 11px;
+      padding: 2px 8px;
+      border: 1px solid var(--line);
+      background: var(--bg-surface);
+      color: var(--ink-secondary);
+      cursor: pointer;
+    }
+
+    .dec-opts button + button { border-left: none; }
+    .dec-opts button.sel {
+      background: var(--accent-blue);
+      color: #FFFFFF;
+      border-color: var(--accent-blue);
+      font-weight: 600;
+    }
+    [data-theme="night"] .dec-opts button.sel { color: #131416; }
+
+    /* Step-by-step Debugger */
+    .dbg-shell {
+      border: 1px solid var(--line-heavy);
+      background: var(--bg-surface);
+    }
+
+    .dbg-controls {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--line);
+      background: var(--bg-subtle);
+      font-family: var(--font-sans);
+      font-size: 12px;
+    }
+
+    .dbg-params {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--line);
+      background: var(--bg-page);
+      font-family: var(--font-sans);
+      font-size: 12px;
+    }
+
+    .dbg-params input[type="number"],
+    .dbg-params select {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 2px 5px;
+      background: var(--bg-surface);
+      color: var(--ink);
+      border: 1px solid var(--line);
+    }
+
+    .dbg-body {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+    }
+
+    .dbg-body.lockstep {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .dbg-code-pane {
+      border-right: 1px solid var(--line);
+      background: var(--bg-code);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 6px 0;
+      overflow-x: auto;
+    }
+
+    .dbg-line {
+      display: flex;
+      padding: 1.5px 8px;
+      white-space: pre;
+      border-left: 2px solid transparent;
+    }
+
+    .dbg-line.cur {
+      background: var(--bg-hi-line);
+      border-left-color: var(--accent-blue);
+    }
+
+    .dbg-line.brk {
+      background: var(--bg-hi-warn);
+      border-left-color: var(--accent-red);
+    }
+
+    .dbg-ln {
+      width: 24px;
+      color: var(--ink-muted);
+      text-align: right;
+      margin-right: 10px;
+      user-select: none;
+      flex-shrink: 0;
+    }
+
+    .dbg-state-pane {
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .mut-cell {
+      background: var(--bg-hi-mut);
+      font-weight: 600;
+    }
+
+    .stdout-pane {
+      background: var(--bg-code);
+      border: 1px solid var(--line);
+      padding: 5px 8px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      min-height: 46px;
+      max-height: 110px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
+
+    .trace-wrap {
+      border-top: 1px solid var(--line);
+      background: var(--bg-page);
+      padding: 8px 10px;
+    }
+
+    /* Checklist & Quiz */
+    .chk-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 5px 6px;
+      border-bottom: 1px solid var(--line-soft);
+      font-size: 12.5px;
+    }
+
+    .quiz-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--line);
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+
+    .q-opt {
+      display: block;
+      width: 100%;
+      text-align: left;
+      font-family: var(--font-serif);
+      font-size: 12.5px;
+      padding: 5px 8px;
+      margin-top: 4px;
+      background: var(--bg-page);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      cursor: pointer;
+    }
+
+    .q-opt:hover:not(:disabled) { border-color: var(--accent-blue); }
+    .q-opt.correct { background: var(--bg-hi-ok); border-color: var(--accent-green); color: var(--accent-green); font-weight: 600; }
+    .q-opt.wrong { background: var(--bg-hi-warn); border-color: var(--accent-red); color: var(--accent-red); }
+
+    .q-exp {
+      display: none;
+      margin-top: 6px;
+      padding: 6px 8px;
+      background: var(--bg-subtle);
+      border-left: 2px solid var(--accent-blue);
+      font-size: 12px;
+    }
+
+    .q-exp.show { display: block; }
+
+    .toast {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      background: var(--ink);
+      color: var(--bg-surface);
+      padding: 5px 12px;
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      display: none;
+      z-index: 400;
+    }
+
+    .toast.show { display: block; }
+
+    /* ==========================================================================
+       7. RESPONSIVE & PRINT STYLES
+       ========================================================================== */
+    @media (max-width: 960px) {
+      #btnTocToggle { display: inline-block; }
+      .sidebar { transform: translateX(-100%); transition: transform 0.15s ease; }
+      .sidebar.open { transform: translateX(0); }
+      .main { margin-left: 0; padding: 20px 14px 56px; }
+      .grid-2, .grid-3, .sc-layout, .dec-grid, .dbg-body, .dbg-body.lockstep {
+        grid-template-columns: 1fr;
+      }
+      .dbg-code-pane { border-right: none; border-bottom: 1px solid var(--line); }
+    }
+
+    @media print {
+      .topbar, .progress-rail, .sidebar, .copy-btn, .filter-bar, .dbg-controls, .dbg-params, .toast {
+        display: none !important;
+      }
+      .main { margin: 0; padding: 0; }
+      .container { max-width: 100%; }
+      body { background: #FFFFFF !important; color: #000000 !important; font-size: 11pt; }
+      table.booktabs, .code-box, .fig-box, .note-box { break-inside: avoid; }
+      a { color: #000000; text-decoration: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- TOP FIXED META BAR -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="tb-btn" id="btnTocToggle">[目录]</button>
+      <span class="doc-id">MONOGRAPH / PY-3.12-LOOP</span>
+      <span>Python <code>while</code> 循环与迭代机制专论</span>
+    </div>
+    <div class="topbar-right">
+      <button class="tb-btn" id="btnDensity">[密度: 默认]</button>
+      <button class="tb-btn" id="btnTheme">[主题: 纸本]</button>
+      <button class="tb-btn" id="btnPrint">[打印]</button>
+    </div>
+  </header>
+  <div class="progress-rail" id="progressRail"></div>
+
+  <!-- LEFT FIXED DECIMAL TOC -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-search">
+      <input type="text" id="tocSearch" placeholder="检索章节或关键词…" aria-label="检索目录" />
+    </div>
+    <nav class="toc-nav" id="tocNav">
+      <a class="toc-item lvl-1" href="#ch1">1 形式语法与语义基础</a>
+      <a class="toc-item lvl-2" href="#sec-1-1">1.1 PEG 语法产生式与词法约束</a>
+      <a class="toc-item lvl-2" href="#sec-1-2">1.2 控制流图与小步操作语义</a>
+      <a class="toc-item lvl-2" href="#sec-1-3">1.3 真值协议完整决策链</a>
+      <a class="toc-item lvl-2" href="#sec-1-4">1.4 条件动态重算与作用域</a>
+
+      <a class="toc-item lvl-1" href="#ch2">2 控制流原语与嵌套结构</a>
+      <a class="toc-item lvl-2" href="#sec-2-1">2.1 跳转原语语义矩阵</a>
+      <a class="toc-item lvl-2" href="#sec-2-2">2.2 while...else 精确语义</a>
+      <a class="toc-item lvl-2" href="#sec-2-3">2.3 跳出多层嵌套的 5 种模式</a>
+      <a class="toc-item lvl-2" href="#sec-2-4">2.4 continue 陷阱与 do...while</a>
+
+      <a class="toc-item lvl-1" href="#ch3">3 工程范式与现代语法协作</a>
+      <a class="toc-item lvl-2" href="#sec-3-1">3.1 七大工程范式对照器</a>
+      <a class="toc-item lvl-2" href="#sec-3-2">3.2 海象运算符 := 专题</a>
+      <a class="toc-item lvl-2" href="#sec-3-3">3.3 与异常/上下文/异步协作</a>
+      <a class="toc-item lvl-2" href="#sec-3-4">3.4 推导式缺位与惰性流</a>
+
+      <a class="toc-item lvl-1" href="#ch4">4 形式化验证与复杂度</a>
+      <a class="toc-item lvl-2" href="#sec-4-1">4.1 霍尔逻辑与循环不变式</a>
+      <a class="toc-item lvl-2" href="#sec-4-2">4.2 三个完整手工证明案例</a>
+      <a class="toc-item lvl-2" href="#sec-4-3">4.3 复杂度暗坑矩阵</a>
+      <a class="toc-item lvl-2" href="#sec-4-4">4.4 死循环分类与防御清单</a>
+
+      <a class="toc-item lvl-1" href="#ch5">5 CPython 实现与字节码</a>
+      <a class="toc-item lvl-2" href="#sec-5-1">5.1 Python 3.12 字节码对照</a>
+      <a class="toc-item lvl-2" href="#sec-5-2">5.2 性能差异根因解析</a>
+      <a class="toc-item lvl-2" href="#sec-5-3">5.3 内存模型与遍历变异</a>
+      <a class="toc-item lvl-2" href="#sec-5-4">5.4 向量化与 C 扩展替代</a>
+
+      <a class="toc-item lvl-1" href="#ch6">6 while vs for 全维对比</a>
+      <a class="toc-item lvl-2" href="#sec-6-1">6.1 18 维度系统对比表</a>
+      <a class="toc-item lvl-2" href="#sec-6-2">6.2 4 步渐进脱糖转换台</a>
+      <a class="toc-item lvl-2" href="#sec-6-3">6.3 12 场景并排对照分析器</a>
+      <a class="toc-item lvl-2" href="#sec-6-4">6.4 6 维交互选型决策引擎</a>
+
+      <a class="toc-item lvl-1" href="#ch7">7 单步追踪与 Trace 实验室</a>
+      <a class="toc-item lvl-1" href="#ch8">8 缺陷图谱、清单与测验</a>
+      <a class="toc-item lvl-2" href="#sec-8-1">8.1 12 大高频缺陷图谱</a>
+      <a class="toc-item lvl-2" href="#sec-8-2">8.2 生产代码审查 10 点清单</a>
+      <a class="toc-item lvl-2" href="#sec-8-3">8.3 学术诊断测验（8 题）</a>
+
+      <a class="toc-item lvl-1" href="#app-a">附录 A 版本演进时间线</a>
+      <a class="toc-item lvl-1" href="#app-b">附录 B 术语表与参考文献</a>
+    </nav>
+  </aside>
+
+  <!-- MAIN CONTENT -->
+  <main class="main">
+    <div class="container">
+
+      <!-- PAPER HEADER -->
+      <header class="paper-header">
+        <div class="paper-kicker">Technical Monograph · Language Semantics &amp; Virtual Machine</div>
+        <h1 class="paper-title">Python <code>while</code> 循环与迭代机制专论：语法、形式化语义、CPython 实现与 <code>for</code> 对比分析</h1>
+        <div class="paper-subtitle">Formal Syntax, Operational Semantics, Hoare Verification, CPython 3.12 Bytecode, and Comparative Iteration Analysis</div>
+        <div class="paper-meta">
+          <span><strong>基准版本：</strong>CPython 3.12（兼注 3.8–3.14 变更）</span>
+          <span><strong>规范依据：</strong>Python Language Reference §8.2 / §8.3 · PEP 234 · 572 · 617 · 765</span>
+          <span><strong>性质：</strong>完全离线单文件交互专著</span>
+        </div>
+      </header>
+
+      <div class="abstract-box">
+        <span class="abstract-label">摘要（Abstract）：</span>本文系统阐述 Python 语言中 <code>while</code> 语句的 PEG 形式语法、小步操作语义、<code>PyObject_IsTrue</code> 真值判定协议、霍尔逻辑部分/完全正确性证明方法，以及 CPython 3.12 虚拟机中的字节码编译模型。在此基础上，从可计算理论、迭代器协议、内存安全、性能开销与工程可读性五个层面与 <code>for</code> 语句展开 18 维对比，并提供交互式 4 步脱糖转换台、12 场景并排对照器、6 维选型决策引擎及带不变式校验的单步状态追踪器。
+        <div class="keywords"><strong>关键词：</strong>Python；<code>while</code> 语句；PEG 语法；控制流图；霍尔逻辑；循环不变式；字节码；迭代器协议；脱糖转换</div>
+      </div>
+
+      <!-- ====================================================================
+           CHAPTER 1
+           ==================================================================== -->
+      <section class="chapter" id="ch1">
+        <h2 class="ch-title">1 形式语法与语义基础</h2>
+
+        <h3 class="sec-title" id="sec-1-1">1.1 PEG 语法产生式与词法约束</h3>
+        <p>自 Python 3.9 采用基于解析表达式文法（Parsing Expression Grammar, PEP 617）的新型解析器后，<code>while</code> 复合语句的官方产生式定义如下：</p>
+
+        <div class="code-box">
+          <div class="code-head"><span>Grammar/python.gram — Python 3.9+ 官方 PEG 产生式</span><button class="copy-btn">复制</button></div>
+          <pre><code>while_stmt[stmt_ty]:
+    | 'while' a=named_expression ':' b=block c=[else_block] { _PyAST_While(a, b, c, EXTRA) }
+
+else_block[asdl_stmt_seq*]:
+    | 'else' ':' b=block { b }
+
+block[asdl_stmt_seq*]:
+    | NEWLINE INDENT a=statements DEDENT { a }
+    | simple_stmts</code></pre>
+        </div>
+
+        <p><strong>为何允许 <code>named_expression</code>（<code>:=</code>）却禁止赋值语句（<code>=</code>）？</strong>在 Python 词法与文法设计中，赋值语句 <code>x = expr</code> 被归类为不产生值的语句（statement），而非表达式（expression）。因此 <code>while x = f():</code> 在解析阶段即抛出 <code>SyntaxError: invalid syntax. Maybe you meant '==' or ':=' instead of '='?</code>。相反，PEP 572 引入的 <code>named_expression</code> 允许在条件头部进行受控绑定并返回值，但需特别注意其运算符优先级陷阱（详见 3.2 节）。</p>
+
+        <p><strong>单行套件与缩进块差异：</strong>根据 <code>block</code> 产生式，冒号 <code>:</code> 后既可紧跟由分号分隔的简单语句序列（<code>simple_stmts</code>，例如 <code>while poll(): pass</code>），也可经 <code>NEWLINE INDENT</code> 开启多行复合块。单行写法不允许嵌套新的复合语句（如 <code>while cond: if x: pass</code> 会触发 <code>SyntaxError</code>），在工程规范（PEP 8）中仅推荐用于极简空等待或占位。</p>
+
+        <h3 class="sec-title" id="sec-1-2">1.2 控制流图（CFG）与小步操作语义</h3>
+        <p><code>while</code> 属于前测试（pre-test）条件控制流结构。图 1 展示了包含正常回边、<code>continue</code> 跳转、<code>break</code> 中断、<code>else</code> 耗尽分支及未捕获异常传播出口的完整控制流图（CFG）。</p>
+
+        <div class="fig-box">
+          <svg viewBox="0 0 680 260" width="100%" height="auto" role="img" aria-label="while 语句控制流图">
+            <defs>
+              <marker id="arr-dark" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M0,1 L7,4 L0,7 z" fill="currentColor" />
+              </marker>
+              <marker id="arr-red" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M0,1 L7,4 L0,7 z" fill="#8C1D24" />
+              </marker>
+            </defs>
+            <g fill="none" stroke="currentColor" stroke-width="1.1" font-family="Georgia, serif" font-size="12">
+              <!-- ENTRY -->
+              <rect x="210" y="10" width="110" height="28" fill="var(--bg-subtle)" />
+              <text x="265" y="29" text-anchor="middle" fill="var(--ink)" stroke="none">入口 (Entry)</text>
+              <line x1="265" y1="38" x2="265" y2="62" marker-end="url(#arr-dark)" />
+
+              <!-- TEST -->
+              <polygon points="265,64 355,94 265,124 175,94" fill="var(--bg-surface)" />
+              <text x="265" y="98" text-anchor="middle" fill="var(--ink)" stroke="none" font-style="italic">PyObject_IsTrue(e)</text>
+
+              <!-- TEST -> BODY (True) -->
+              <line x1="265" y1="124" x2="265" y2="154" marker-end="url(#arr-dark)" />
+              <text x="273" y="143" fill="var(--accent-green)" stroke="none" font-size="11" font-family="sans-serif">True</text>
+
+              <!-- BODY -->
+              <rect x="180" y="156" width="170" height="44" fill="var(--bg-surface)" />
+              <text x="265" y="176" text-anchor="middle" fill="var(--ink)" stroke="none" font-style="italic">s₁ (body suite)</text>
+              <text x="265" y="191" text-anchor="middle" fill="var(--ink-muted)" stroke="none" font-size="10" font-family="sans-serif">正常完成 / continue / break / exc</text>
+
+              <!-- normal loop back -->
+              <polyline points="180,186 86,186 86,102 188,102" marker-end="url(#arr-dark)" />
+              <text x="26" y="147" fill="var(--ink-secondary)" stroke="none" font-size="10.5" font-family="sans-serif">正常回边</text>
+
+              <!-- continue back -->
+              <polyline points="180,168 128,168 128,86 198,86" stroke-dasharray="4,2" marker-end="url(#arr-dark)" />
+              <text x="132" y="130" fill="var(--accent-blue)" stroke="none" font-size="10.5" font-family="monospace">continue</text>
+
+              <!-- TEST -> ELSE (False) -->
+              <line x1="355" y1="94" x2="462" y2="94" marker-end="url(#arr-dark)" />
+              <text x="386" y="88" fill="var(--accent-red)" stroke="none" font-size="11" font-family="sans-serif">False</text>
+
+              <!-- ELSE -->
+              <rect x="464" y="76" width="136" height="36" fill="var(--bg-surface)" />
+              <text x="532" y="99" text-anchor="middle" fill="var(--ink)" stroke="none" font-style="italic">s₂ (else suite)</text>
+
+              <!-- ELSE -> EXIT -->
+              <line x1="532" y1="112" x2="532" y2="218" marker-end="url(#arr-dark)" />
+
+              <!-- break -> EXIT -->
+              <polyline points="265,200 265,232 462,232" stroke="#8C1D24" stroke-dasharray="5,2" marker-end="url(#arr-red)" />
+              <text x="308" y="226" fill="#8C1D24" stroke="none" font-size="10.5" font-family="monospace">break (跳过 else)</text>
+
+              <!-- exception propagation -->
+              <polyline points="350,178 415,178 415,146 626,146" stroke="#8C1D24" marker-end="url(#arr-red)" />
+              <text x="430" y="140" fill="#8C1D24" stroke="none" font-size="10" font-family="sans-serif">未捕获异常 → 外层栈帧 / finally</text>
+              <rect x="628" y="132" width="42" height="28" fill="var(--bg-hi-warn)" stroke="#8C1D24" />
+              <text x="649" y="150" text-anchor="middle" fill="#8C1D24" stroke="none" font-size="10" font-family="sans-serif">EXC</text>
+
+              <!-- EXIT -->
+              <rect x="464" y="220" width="136" height="26" fill="var(--bg-subtle)" />
+              <text x="532" y="237" text-anchor="middle" fill="var(--ink)" stroke="none">后继节点 (Exit)</text>
+            </g>
+          </svg>
+        </div>
+        <div class="fig-cap"><strong>图 1：</strong><code>while</code> 语句完整控制流图（CFG）。虚线分别表示 <code>continue</code> 回边与 <code>break</code> 旁路跳过 <code>else</code> 分支；异常路径独立退出且同样跳过 <code>else</code>。</div>
+
+        <p>采用小步操作语义（Small-step Operational Semantics），记当前环境状态为 σ，语句配置为 <code>⟨stmt, σ⟩</code>，控制信号集合为 <code>{Normal, Break, Continue, Raise(ex)}</code>。核心转移规则如下：</p>
+        <div class="math-block">
+          (W-True) &nbsp; 若 <code>⟨e, σ⟩ ⇓ v</code> 且 <code>PyObject_IsTrue(v) = True</code>，则：<br/>
+          &nbsp;&nbsp;&nbsp;&nbsp;<code>⟨while e: s₁ else: s₂, σ⟩ → ⟨s₁ ⊳ while e: s₁ else: s₂, σ⟩</code><br/>
+          (W-False) 若 <code>⟨e, σ⟩ ⇓ v</code> 且 <code>PyObject_IsTrue(v) = False</code>，则：<br/>
+          &nbsp;&nbsp;&nbsp;&nbsp;<code>⟨while e: s₁ else: s₂, σ⟩ → ⟨s₂, σ⟩</code>（无 <code>else</code> 时记 <code>s₂ = skip</code>）<br/>
+          (W-Break) 若执行体 <code>s₁</code> 产生信号 <code>Break</code> 并更新状态为 <code>σ′</code>，则：<br/>
+          &nbsp;&nbsp;&nbsp;&nbsp;<code>⟨s₁ ⊳ while e: s₁ else: s₂, σ⟩ → ⟨skip, σ′⟩</code>（立即吸收 <code>Break</code> 并跳过 <code>s₂</code>）<br/>
+          (W-Cont) &nbsp; 若执行体 <code>s₁</code> 产生信号 <code>Continue</code> 并更新状态为 <code>σ′</code>，则：<br/>
+          &nbsp;&nbsp;&nbsp;&nbsp;<code>⟨s₁ ⊳ while e: s₁ else: s₂, σ⟩ → ⟨while e: s₁ else: s₂, σ′⟩</code>
+        </div>
+
+        <h3 class="sec-title" id="sec-1-3">1.3 真值协议（Truth Value Testing）完整决策链</h3>
+        <p>CPython 执行 <code>while expr:</code> 时，底层调用 C API <code>PyObject_IsTrue(PyObject *v)</code>（定义于 <code>Objects/object.c</code>）。其 5 步严格判定顺序为：</p>
+        <ol>
+          <li><strong>单例短路：</strong>若 <code>v is None</code> 或 <code>v is False</code>，立即返回 <code>0</code>（假）；</li>
+          <li><strong>布尔真短路：</strong>若 <code>v is True</code>，立即返回 <code>1</code>（真）；</li>
+          <li><strong>显式真值方法：</strong>若类型定义了 <code>__bool__(self)</code>，调用之；返回值若不是 <code>bool</code> 类型则抛出 <code>TypeError: __bool__ should return bool</code>；</li>
+          <li><strong>长度回退方法：</strong>若未定义 <code>__bool__</code> 但定义了 <code>__len__(self)</code>，调用之；返回值若为负整数抛出 <code>ValueError</code>，非整数抛出 <code>TypeError</code>，等于 <code>0</code> 为假，否则为真；</li>
+          <li><strong>默认兜底：</strong>上述均不满足时，默认返回 <code>1</code>（恒为真）。</li>
+        </ol>
+
+        <div class="table-wrap">
+          <table class="booktabs">
+            <thead>
+              <tr>
+                <th style="width:18%;">对象类别</th>
+                <th style="width:24%;">Falsy（判定为假）示例</th>
+                <th style="width:24%;">Truthy（判定为真）示例</th>
+                <th style="width:34%;">判定依据与常见误判提示</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>bool</code> / <code>NoneType</code></td><td><code>False</code>, <code>None</code></td><td><code>True</code></td><td>指针身份直接比较，无方法分发开销。</td></tr>
+              <tr><td><code>int</code> / <code>float</code> / <code>complex</code></td><td><code>0</code>, <code>0.0</code>, <code>-0.0</code>, <code>0j</code></td><td><code>1</code>, <code>-1</code>, <code>float('nan')</code></td><td><code>NaN</code> 非零，因此 <code>bool(float('nan'))</code> 为 <code>True</code>。</td></tr>
+              <tr><td><code>Decimal</code> / <code>Fraction</code></td><td><code>Decimal(0)</code>, <code>Fraction(0, 1)</code></td><td><code>Decimal('0.001')</code></td><td>精确数值零为假。</td></tr>
+              <tr><td><code>str</code> / <code>bytes</code></td><td><code>""</code>, <code>b""</code></td><td><code>"False"</code>, <code>"0"</code>, <code>" "</code></td><td><strong>高频误判：</strong>任意非空字符串（含 <code>"False"</code>）恒为真。</td></tr>
+              <tr><td><code>list</code> / <code>tuple</code></td><td><code>[]</code>, <code>()</code></td><td><code>[0]</code>, <code>(None,)</code>, <code>[False]</code></td><td>仅检验 <code>__len__() != 0</code>，不递归检查元素真值。</td></tr>
+              <tr><td><code>dict</code> / <code>set</code></td><td><code>{}</code>, <code>set()</code></td><td><code>{0: None}</code>, <code>{False}</code></td><td>同上，键或值为假不影响非空容器本身为真。</td></tr>
+              <tr><td><code>range</code></td><td><code>range(0)</code>, <code>range(5, 2)</code></td><td><code>range(1)</code></td><td>O(1) 计算数学元素个数。</td></tr>
+              <tr><td>生成器 / 迭代器</td><td><em>无（永不为假）</em></td><td><code>iter([])</code>, <code>(x for x in ())</code></td><td><strong>高频误判：</strong>空迭代器未定义 <code>__len__</code>，在 <code>while it:</code> 中将引发死循环。</td></tr>
+              <tr><td>自定义无方法类</td><td><em>无</em></td><td><code>object()</code>, <code>class A: pass; A()</code></td><td>触发决策链第 5 步默认返回 <code>True</code>。</td></tr>
+              <tr><td>仅定义 <code>__len__</code></td><td>返回 <code>0</code> 时</td><td>返回正整数时</td><td>若返回负数则抛出 <code>ValueError</code>。</td></tr>
+              <tr><td>同时定义双方法</td><td><code>__bool__()</code> 返回 <code>False</code></td><td><code>__bool__()</code> 返回 <code>True</code></td><td><code>__bool__</code> 严格优先于 <code>__len__</code>。</td></tr>
+              <tr><td><code>numpy.ndarray</code></td><td colspan="2">多元素数组直接抛出 <code>ValueError: The truth value of an array with more than one element is ambiguous</code></td><td>必须显式使用 <code>arr.any()</code>、<code>arr.all()</code> 或 <code>arr.size &gt; 0</code>。</td></tr>
+              <tr><td><code>pandas.Series</code></td><td colspan="2">直接抛出 <code>ValueError</code>（歧义真值）</td><td>必须显式使用 <code>not s.empty</code>、<code>s.any()</code> 或 <code>s.all()</code>。</td></tr>
+              <tr><td>复合常见误判</td><td>—</td><td><code>"0"</code>, <code>[0]</code>, <code>{0: None}</code></td><td>文本 <code>"0"</code> 与单元素容器均非空。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-cap"><strong>表 1：</strong>14 类常见 Python 对象真值判定矩阵与边界行为。</div>
+
+        <h3 class="sec-title" id="sec-1-4">1.4 条件动态重算与作用域规则</h3>
+        <ul>
+          <li><strong>无块级作用域（变量泄漏）：</strong>Python 仅存在 LEGB（Local、Enclosing、Global、Built-in）四级作用域。在 <code>while</code> 循环体或其头部（如海象运算符 <code>:=</code>）绑定的变量会直接泄漏至外层函数或模块命名空间。若需避免覆盖同名变量或及时释放大对象引用，可在循环后显式执行 <code>del tmp</code> 或将循环封装为独立函数。</li>
+          <li><strong>每轮动态重算与副作用：</strong>条件表达式在每次回边跳转后都会完整重新求值。若条件包含有副作用的函数调用（如 <code>while len(items) &gt; 0 and pop_ok():</code>），副作用会按求值次数真实发生；同时需注意闭包延迟绑定（Late Binding）问题——在循环内创建的 <code>lambda</code> 若引用循环变量，应通过默认参数 <code>lambda x=i: x</code> 冻结快照。</li>
+          <li><strong><code>global</code> / <code>nonlocal</code> 声明：</strong>若循环体内修改外层模块级或闭包变量，仍需在所属函数顶层声明 <code>global</code> / <code>nonlocal</code>，否则绑定操作将被编译期静态判定为新建局部变量，导致 <code>UnboundLocalError</code>。</li>
+          <li><strong>短路运算真实返回值：</strong>Python 中 <code>and</code> 与 <code>or</code> 返回<em>决定表达式结果的那个操作数本身</em>，而非强制布尔值（例如 <code>"" or "fallback"</code> 返回 <code>"fallback"</code>）。仅 <code>not</code> 与比较运算符保证返回 <code>bool</code>。</li>
+        </ul>
+      </section>
+
+      <!-- ====================================================================
+           CHAPTER 2
+           ==================================================================== -->
+      <section class="chapter" id="ch2">
+        <h2 class="ch-title">2 控制流原语、<code>while...else</code> 与嵌套结构</h2>
+
+        <h3 class="sec-title" id="sec-2-1">2.1 控制流跳转原语语义矩阵</h3>
+        <div class="table-wrap">
+          <table class="booktabs">
+            <thead>
+              <tr>
+                <th style="width:12%;">原语</th>
+                <th style="width:24%;">跳转目标</th>
+                <th style="width:10%;">触发 else</th>
+                <th style="width:11%;">执行 finally</th>
+                <th style="width:15%;">作用范围</th>
+                <th style="width:28%;">语法上下文限制与历史变更</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>break</code></td><td>循环后首条语句</td><td><span class="tag red">否</span></td><td><span class="tag green">是</span></td><td>仅最内层循环</td><td>仅限循环体内；PEP 765 拟对 <code>finally</code> 内使用发警告。</td></tr>
+              <tr><td><code>continue</code></td><td>循环顶部条件求值</td><td>—</td><td><span class="tag green">是</span></td><td>仅最内层循环</td><td>Python 3.8 前禁止在 <code>finally</code> 子句内使用。</td></tr>
+              <tr><td><code>pass</code></td><td>下一条顺序语句</td><td>—</td><td>—</td><td>当前位置</td><td>空操作占位符，编译期消除，零字节码开销。</td></tr>
+              <tr><td><code>return</code></td><td>函数调用方栈帧</td><td><span class="tag red">否</span></td><td><span class="tag green">是</span></td><td>当前函数</td><td>仅限 <code>def</code> / <code>async def</code> 函数体内。</td></tr>
+              <tr><td><code>raise</code></td><td>匹配异常处理器</td><td><span class="tag red">否</span></td><td><span class="tag green">是</span></td><td>沿调用栈展开</td><td>任意上下文合法。</td></tr>
+              <tr><td><code>sys.exit()</code></td><td>抛出 <code>SystemExit</code></td><td><span class="tag red">否</span></td><td><span class="tag green">是</span></td><td>进程/线程栈</td><td>本质是抛出异常，可被 <code>except SystemExit</code> 捕获。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-cap"><strong>表 2：</strong>Python 六种控制流跳转原语在循环上下文中的语义对比。</div>
+
+        <h3 class="sec-title" id="sec-2-2">2.2 <code>while...else</code> 的精确语义与历史争议</h3>
+        <p><code>while...else</code> 中 <code>else</code> 的真实语义并非“循环一次也没执行”，而是<strong>正常耗尽（no-break）</strong>——只要循环未因 <code>break</code>、<code>return</code> 或未捕获异常而提前中断，退出时必然执行 <code>else</code> 分支。该关键字命名在 Python 社区长期存在可读性争议，因此在非搜索场景下往往更推荐函数早返回。</p>
+
+        <div class="table-wrap">
+          <table class="booktabs">
+            <thead>
+              <tr><th>执行路径情形</th><th>条件最终求值</th><th>是否发生 <code>break</code></th><th>是否执行 <code>else</code></th></tr>
+            </thead>
+            <tbody>
+              <tr><td>初始条件即为假（0 次迭代）</td><td><code>False</code></td><td>否</td><td><span class="tag green">执行</span></td></tr>
+              <tr><td>执行数轮后条件自然变为假</td><td><code>False</code></td><td>否</td><td><span class="tag green">执行</span></td></tr>
+              <tr><td>循环体内触发 <code>break</code></td><td>中断未再求值</td><td>是</td><td><span class="tag red">跳过</span></td></tr>
+              <tr><td>循环体内抛出未捕获异常或 <code>return</code></td><td>中断栈帧</td><td>否</td><td><span class="tag red">跳过</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-cap"><strong>表 3：</strong><code>while...else</code> 在四种典型控制流路径下的触发判定。</div>
+
+        <div class="grid-3">
+          <div class="code-box">
+            <div class="code-head"><span>写法 A：布尔标志位</span><button class="copy-btn">复制</button></div>
+            <pre><code>found = <span class="kw">False</span>
+<span class="kw">while</span> cond():
+    <span class="kw">if</span> hit():
+        found = <span class="kw">True</span>
+        <span class="kw">break</span>
+<span class="kw">if</span> <span class="kw">not</span> found:
+    fallback()</code></pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-head"><span>写法 B：while...else</span><button class="copy-btn">复制</button></div>
+            <pre><code><span class="kw">while</span> cond():
+    <span class="kw">if</span> hit():
+        <span class="kw">break</span>
+<span class="kw">else</span>:
+    fallback()</code></pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-head"><span>写法 C：函数早返回</span><button class="copy-btn">复制</button></div>
+            <pre><code><span class="kw">def</span> <span class="fn">search</span>():
+    <span class="kw">while</span> cond():
+        <span class="kw">if</span> hit():
+            <span class="kw">return</span> <span class="kw">True</span>
+    fallback()
+    <span class="kw">return</span> <span class="kw">False</span></code></pre>
+          </div>
+        </div>
+
+        <h3 class="sec-title" id="sec-2-3">2.3 跳出多层嵌套 <code>while</code> 的 5 种规范模式</h3>
+        <div class="grid-2">
+          <div class="code-box good">
+            <div class="code-head"><span>模式 1：函数封装 + return（工程首选）</span><button class="copy-btn">复制</button></div>
+            <pre><code><span class="kw">def</span> <span class="fn">find_pair</span>(grid):
+    r = <span class="num">0</span>
+    <span class="kw">while</span> r &lt; <span class="fn">len</span>(grid):
+        c = <span class="num">0</span>
+        <span class="kw">while</span> c &lt; <span class="fn">len</span>(grid[r]):
+            <span class="kw">if</span> grid[r][c] == <span class="num">99</span>:
+                <span class="kw">return</span> (r, c)
+            c += <span class="num">1</span>
+        r += <span class="num">1</span>
+    <span class="kw">return</span> <span class="kw">None</span></code></pre>
+          </div>
+          <div class="code-box">
+            <div class="code-head"><span>模式 2：外层哨兵布尔标志位</span><button class="copy-btn">复制</button></div>
+            <pre><code>done = <span class="kw">False</span>
+<span class="kw">while</span> cond_outer() <span class="kw">and</span> <span class="kw">not</span> done:
+    <span class="kw">while</span> cond_inner():
+        <span class="kw">if</span> match():
+            done = <span class="kw">True</span>
+            <span class="kw">break</span></code></pre>
+          </div>
+          <div class="code-box">
+            <div class="code-head"><span>模式 3：内层 else: continue; break 惯用法</span><button class="copy-btn">复制</button></div>
+            <pre><code><span class="kw">while</span> cond_outer():
+    <span class="kw">while</span> cond_inner():
+        <span class="kw">if</span> match():
+            <span class="kw">break</span>      <span class="cm"># 1. 跳出内层</span>
+    <span class="kw">else</span>:
+        <span class="kw">continue</span>       <span class="cm"># 2. 未命中则继续外层</span>
+    <span class="kw">break</span>              <span class="cm"># 3. 命中则顺延跳出外层</span></code></pre>
+          </div>
+          <div class="code-box">
+            <div class="code-head"><span>模式 4：自定义轻量异常 / 模式 5：product 说明</span><button class="copy-btn">复制</button></div>
+            <pre><code><span class="kw">class</span> <span class="fn">_BreakNested</span>(Exception): <span class="kw">pass</span>
+<span class="kw">try</span>:
+    <span class="kw">while</span> cond_outer():
+        <span class="kw">while</span> cond_inner():
+            <span class="kw">if</span> match(): <span class="kw">raise</span> _BreakNested
+<span class="kw">except</span> _BreakNested:
+    <span class="kw">pass</span>
+<span class="cm"># 模式 5：itertools.product(A, B) 仅适用于</span>
+<span class="cm"># 迭代域可预知的 for 场景，动态 while 不可拍平</span></code></pre>
+          </div>
+        </div>
+
+        <h3 class="sec-title" id="sec-2-4">2.4 <code>continue</code> 更新次序陷阱与 <code>do...while</code> 模拟</h3>
+        <div class="grid-2">
+          <div class="code-box bad">
+            <div class="code-head"><span>反例：continue 跳过状态更新（死循环）</span><button class="copy-btn">复制</button></div>
+            <pre><code>i = <span class="num">0</span>
+<span class="kw">while</span> i &lt; <span class="num">5</span>:
+    <span class="kw">if</span> i == <span class="num">2</span>:
+        <span class="kw">continue</span>  <span class="cm"># i 永久停留在 2</span>
+    i += <span class="num">1</span></code></pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-head"><span>正例：Python 模拟 do...while / repeat...until</span><button class="copy-btn">复制</button></div>
+            <pre><code><span class="cm"># 方式 1（推荐）：while True + 尾部守卫 break</span>
+<span class="kw">while</span> <span class="kw">True</span>:
+    val = read_input()
+    <span class="kw">if</span> <span class="kw">not</span> need_retry(val):
+        <span class="kw">break</span>
+<span class="cm"># 方式 2：首轮标志位 (first = True; while first or cond)</span>
+<span class="cm"># 方式 3：前置一次动作 (易造成代码重复，慎用)</span></code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- ====================================================================
+           CHAPTER 3
+           ==================================================================== -->
+      <section class="chapter" id="ch3">
+        <h2 class="ch-title">3 工程范式、现代语法协作与边界</h2>
+
+        <h3 class="sec-title" id="sec-3-1">3.1 七大工程范式交互对照切换器</h3>
+        <div class="tab-bar" id="paradigmTabs">
+          <button class="tab-btn active" data-p="counter">1. 计数控制</button>
+          <button class="tab-btn" data-p="sentinel">2. 哨兵驱动</button>
+          <button class="tab-btn" data-p="inf">3. while True</button>
+          <button class="tab-btn" data-p="fsm">4. 有限状态机</button>
+          <button class="tab-btn" data-p="newton">5. 牛顿收敛</button>
+          <button class="tab-btn" data-p="deque">6. 动态队列</button>
+          <button class="tab-btn" data-p="backoff">7. 指数退避</button>
+        </div>
+        <div id="paradigmView"></div>
+
+        <h3 class="sec-title" id="sec-3-2">3.2 海象运算符 <code>:=</code>（PEP 572，Python 3.8+）专题</h3>
+        <p>赋值表达式 <code>:=</code> 允许在 <code>while</code> 条件中完成“获取—绑定—判停”原子化书写。但其运算符优先级<strong>低于所有比较运算符</strong>（<code>!=</code>、<code>==</code>、<code>&lt;</code>、<code>&gt;</code> 等），省略括号是极高发的隐蔽故障。</p>
+        <div class="table-wrap">
+          <table class="booktabs">
+            <thead>
+              <tr><th style="width:18%;">使用场景</th><th style="width:41%;">错误 / 冗余写法</th><th style="width:41%;">规范 PEP 572 写法</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>分块读取二进制流</td>
+                <td><code>while chunk := f.read(8192) != b"":</code><br/><span style="color:var(--accent-red); font-size:11.5px;">故障：<code>chunk</code> 被绑定为布尔值 <code>True</code>！</span></td>
+                <td><code>while (chunk := f.read(8192)) != b"":</code><br/>或利用真值简写：<code>while chunk := f.read(8192):</code></td>
+              </tr>
+              <tr>
+                <td>正则逐段扫描</td>
+                <td><code>m = pat.search(s)</code><br/><code>while m is not None: ... m = pat.search(s, m.end())</code></td>
+                <td><code>pos = 0</code><br/><code>while (m := pat.search(s, pos)) is not None: pos = m.end()</code></td>
+              </tr>
+              <tr>
+                <td>交互式输入循环</td>
+                <td><code>cmd = input("&gt; ")</code><br/><code>while cmd != "quit": ... cmd = input("&gt; ")</code></td>
+                <td><code>while (cmd := input("&gt; ")) != "quit":</code><br/><code>&nbsp;&nbsp;&nbsp;&nbsp;dispatch(cmd)</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-cap"><strong>表 4：</strong>海象运算符在 <code>while</code> 条件中的三大重构对照与优先级陷阱。</div>
+
+        <h3 class="sec-title" id="sec-3-3">3.3 与 <code>try/finally</code>、<code>with</code>、<code>match/case</code> 及 <code>async/await</code> 的协作</h3>
+        <div class="grid-2">
+          <div class="code-box bad">
+            <div class="code-head"><span>PEP 765 陷阱：finally 内 break 静默吞没异常</span><button class="copy-btn">复制</button></div>
+            <pre><code><span class="kw">while</span> <span class="kw">True</span>:
+    <span class="kw">try</span>:
+        <span class="num">1</span> / <span class="num">0</span>          <span class="cm"># 触发 ZeroDivisionError</span>
+    <span class="kw">finally</span>:
+        <span class="kw">break</span>          <span class="cm"># 异常被彻底吞没！(3.14 发出 SyntaxWarning)</span></code></pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-head"><span>while + match/case 事件循环与异步轮询</span><button class="copy-btn">复制</button></div>
+            <pre><code><span class="cm"># Python 3.10+ 结构化事件分发</span>
+<span class="kw">while</span> (ev := <span class="kw">await</span> queue.get()) <span class="kw">is not</span> <span class="kw">None</span>:
+    <span class="kw">match</span> ev:
+        <span class="kw">case</span> {<span class="str">"type"</span>: <span class="str">"STOP"</span>}: <span class="kw">break</span>
+        <span class="kw">case</span> {<span class="str">"type"</span>: <span class="str">"TICK"</span>, <span class="str">"dt"</span>: dt}: update(dt)</code></pre>
+          </div>
+        </div>
+        <p><strong>上下文管理器位置：</strong><code>with open(path) as f: while ...</code> 将文件描述符打开/关闭固定在循环外（开销 O(1)）；若误将 <code>with</code> 置于循环内部，则每轮迭代都会反复执行系统调用 <code>open</code>/<code>close</code>。在异步编程中，Python 不存在 <code>async while</code> 关键字；若在 <code>while</code> 中轮询，必须包含 <code>await asyncio.sleep(...)</code> 让出事件循环控制权，否则将阻塞全部协程。</p>
+
+        <h3 class="sec-title" id="sec-3-4">3.4 推导式缺位与惰性流构造</h3>
+        <p>Python 语言规范有意不提供 <code>while</code> 推导式（如 <code>[x while cond]</code>），以避免在表达式上下文中引入易失控的副作用与无限内存分配。按条件终止的惰性序列应使用生成器函数、<code>itertools.takewhile</code> 或双参数 <code>iter(callable, sentinel)</code> 表达：</p>
+        <div class="code-box">
+          <div class="code-head"><span>惰性按条件终止序列的三种规范构造</span><button class="copy-btn">复制</button></div>
+          <pre><code><span class="kw">import</span> itertools
+
+<span class="kw">def</span> <span class="fn">collatz</span>(n: <span class="fn">int</span>):
+    <span class="kw">while</span> n &gt; <span class="num">1</span>:
+        <span class="kw">yield</span> n
+        n = n // <span class="num">2</span> <span class="kw">if</span> n % <span class="num">2</span> == <span class="num">0</span> <span class="kw">else</span> <span class="num">3</span> * n + <span class="num">1</span>
+    <span class="kw">yield</span> <span class="num">1</span>
+
+prefix = <span class="fn">list</span>(itertools.takewhile(<span class="kw">lambda</span> x: x &lt; <span class="num">100</span>, itertools.count(<span class="num">1</span>, <span class="num">7</span>)))</code></pre>
+        </div>
+      </section>
+
+      <!-- ====================================================================
+           CHAPTER 4
+           ==================================================================== -->
+      <section class="chapter" id="ch4">
+        <h2 class="ch-title">4 形式化验证、复杂度与死循环防御</h2>
+
+        <h3 class="sec-title" id="sec-4-1">4.1 霍尔逻辑（Hoare Logic）与循环不变式</h3>
+        <div class="math-block">
+          <strong>部分正确性推理规则（Hoare, 1969）：</strong><br/>
+          { <i>I</i> ∧ <i>B</i> } &nbsp; <i>S</i> &nbsp; { <i>I</i> } &nbsp;&nbsp; ⊢ &nbsp;&nbsp; { <i>I</i> } &nbsp; <code>while</code> <i>B</i> <code>:</code> <i>S</i> &nbsp; { <i>I</i> ∧ ¬<i>B</i> }
+        </div>
+        <p>证明一个 <code>while</code> 循环完全正确（Total Correctness）需满足三要素：<strong>初始化（Initialization）</strong>——进入循环前 <i>I</i> 为真；<strong>保持性（Maintenance）</strong>——若某轮迭代前 <i>I ∧ B</i> 为真，执行体 <i>S</i> 后 <i>I</i> 仍为真；<strong>终止性（Termination）</strong>——存在良基变体函数（Ranking Function）<i>V</i>: Σ → ℕ，每次迭代严格满足 <i>V</i><sub>k+1</sub> &lt; <i>V</i><sub>k</sub> 且 <i>V</i> ≥ 0。</p>
+
+        <h3 class="sec-title" id="sec-4-2">4.2 三个完整手工证明案例</h3>
+        <div class="note-box blue">
+          <div class="note-title">案例 4.1 欧几里得算法（gcd(a, b)）</div>
+          不变式 <i>I</i>：<code>gcd(a, b) == gcd(a₀, b₀) ∧ b ≥ 0</code>。每轮执行 <code>a, b = b, a % b</code>，由数论恒等式 <code>gcd(a, b) = gcd(b, a mod b)</code> 维持不变式；变体函数 <i>V = b</i> 满足 <code>0 ≤ a % b &lt; b</code> 严格递减，故必然终止。退出时 <code>b == 0</code>，推出 <code>gcd(a, 0) = a = gcd(a₀, b₀)</code>。由拉梅定理（Lamé's Theorem），最坏迭代步数为 <i>O</i>(log min(<i>a</i>, <i>b</i>))。
+        </div>
+
+        <p><strong>案例 4.2 二分查找区间语义对比：</strong>差一错误（Off-by-one Error）是手写 <code>while</code> 二分查找最常见的故障来源。</p>
+        <div class="table-wrap">
+          <table class="booktabs">
+            <thead>
+              <tr><th>设计维度</th><th>左闭右开 <code>[lo, hi)</code></th><th>双闭区间 <code>[lo, hi]</code></th><th>典型死循环反例</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>初始化</td><td><code>lo, hi = 0, len(arr)</code></td><td><code>lo, hi = 0, len(arr) - 1</code></td><td>混用 <code>hi = len(arr)</code> 与 <code>lo &lt;= hi</code> 越界。</td></tr>
+              <tr><td>循环条件</td><td><code>while lo &lt; hi:</code></td><td><code>while lo &lt;= hi:</code></td><td>在 <code>[lo, hi]</code> 中误用 <code>lo &lt; hi</code> 会漏检最后单元素。</td></tr>
+              <tr><td>收缩上界</td><td><code>hi = mid</code></td><td><code>hi = mid - 1</code></td><td>在 <code>[lo, hi]</code> 中错写 <code>hi = mid</code> 在 <code>lo==hi</code> 时死循环。</td></tr>
+              <tr><td>收缩下界</td><td><code>lo = mid + 1</code></td><td><code>lo = mid + 1</code></td><td>错写 <code>lo = mid</code> 在 <code>hi == lo + 1</code> 时 <code>mid == lo</code> 永不推进。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-cap"><strong>表 5：</strong>二分查找两种区间不变式与差一错误对照。</div>
+
+        <div class="note-box">
+          <div class="note-title">案例 4.3 Collatz 迭代与停机不可判定性</div>
+          <code>while n &gt; 1: n = n//2 if n%2==0 else 3*n+1</code> 形式极简，但至今无人能为其构造覆盖所有正整数的良基变体函数（Collatz 猜想尚未证明）。这直观印证了图灵停机问题（Halting Problem）的不可判定性：不存在通用静态分析器能判定任意 <code>while</code> 循环是否终止。
+        </div>
+
+        <h3 class="sec-title" id="sec-4-3">4.3 时间/空间复杂度暗坑矩阵</h3>
+        <div class="table-wrap">
+          <table class="booktabs">
+            <thead>
+              <tr><th>隐性退化写法</th><th>实际阶数</th><th>退化机理</th><th>规范修正方案与阶数</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>while lst: lst.pop(0)</code></td><td><i>O(n²)</i></td><td>底层动态数组每次移除首元素需搬移剩余 <i>n-1</i> 个指针。</td><td><code>collections.deque.popleft()</code>，降至 <i>O(n)</i>。</td></tr>
+              <tr><td>循环内无原地优化的字符串 <code>+=</code></td><td><i>O(n²)</i></td><td>字符串不可变，多引用存在时触发反复全量拷贝。</td><td>收集至列表后 <code>"".join(parts)</code>，降至 <i>O(n)</i>。</td></tr>
+              <tr><td>循环内重复执行 <code>x in seen_list</code></td><td><i>O(n²)</i></td><td>列表成员测试执行线性扫描。</td><td>维护 <code>seen_set = set()</code>，降至 <i>O(n)</i>。</td></tr>
+              <tr><td>循环内反复调用 <code>re.compile(pat)</code></td><td>高常数开销</td><td>虽有内部缓存，仍产生字典查表开销。</td><td>将编译对象提升至循环外。</td></tr>
+              <tr><td>条件中反复对不可变大对象调复杂计算</td><td><i>O(n·T)</i></td><td>每轮重算冗余不变量（Loop-invariant code）。</td><td>外提至循环前缓存为局部变量。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-cap"><strong>表 6：</strong>循环体内常见隐性复杂度退化模式与修正方案。</div>
+
+        <h3 class="sec-title" id="sec-4-4">4.4 死循环分类学与工程防御清单</h3>
+        <ol>
+          <li><strong>有意常驻服务：</strong>事件循环/守护进程显式使用 <code>while True:</code> 并配合信号或 <code>break</code> 优雅退出。</li>
+          <li><strong>条件恒真：</strong>如误将空生成器/非空字符串 <code>"False"</code> 作为循环条件。</li>
+          <li><strong>状态漏更：</strong><code>continue</code> 置于更新语句前，或某个 <code>if/elif</code> 分支未更新控制变量。</li>
+          <li><strong>收敛方向反转：</strong>预期递减至 0 却误写 <code>i += 1</code>。</li>
+          <li><strong>IEEE 754 浮点累积误差：</strong>如 <code>0.1 + 0.1 + 0.1 == 0.30000000000000004 != 0.3</code>，等值判停永不触发；应修复为 <code>math.isclose(x, 0.3, rel_tol=1e-9)</code> 或使用 <code>decimal.Decimal</code>。</li>
+          <li><strong>外部阻塞与失控重试：</strong>网络 I/O 与数值迭代应配备双重熔断：<code>max_iters</code> 计数看门狗与基于 <code>time.monotonic()</code> 的单调时钟超时预算。</li>
+        </ol>
+      </section>
+
+      <!-- ====================================================================
+           CHAPTER 5
+           ==================================================================== -->
+      <section class="chapter" id="ch5">
+        <h2 class="ch-title">5 CPython 底层实现、字节码与性能剖析</h2>
+
+        <h3 class="sec-title" id="sec-5-1">5.1 Python 3.12 字节码逐行对照（典型 <code>dis.dis()</code> 输出）</h3>
+        <div class="grid-2">
+          <div class="code-box">
+            <div class="code-head"><span>sum_while(n) — 显式加载/比较/回跳</span><button class="copy-btn">复制</button></div>
+            <pre><code><span class="cm"># s = 0; i = 0; while i &lt; n: s += i; i += 1</span>
+  <span class="num">2</span>           <span class="num">2</span> LOAD_CONST         <span class="num">1</span> (<span class="num">0</span>)
+              <span class="num">4</span> STORE_FAST         <span class="num">1</span> (s)
+  <span class="num">3</span>           <span class="num">6</span> LOAD_CONST         <span class="num">1</span> (<span class="num">0</span>)
+              <span class="num">8</span> STORE_FAST         <span class="num">2</span> (i)
+  <span class="num">4</span>     &gt;&gt;   <span class="num">10</span> LOAD_FAST          <span class="num">2</span> (i)
+             <span class="num">12</span> LOAD_FAST          <span class="num">0</span> (n)
+             <span class="num">14</span> COMPARE_OP         <span class="num">2</span> (&lt;)
+             <span class="num">18</span> <span class="kw">POP_JUMP_IF_FALSE</span> <span class="num">11</span> (to <span class="num">42</span>)
+  <span class="num">5</span>          <span class="num">20</span> LOAD_FAST          <span class="num">1</span> (s)
+             <span class="num">22</span> LOAD_FAST          <span class="num">2</span> (i)
+             <span class="num">24</span> BINARY_OP         <span class="num">13</span> (+=)
+             <span class="num">28</span> STORE_FAST         <span class="num">1</span> (s)
+  <span class="num">6</span>          <span class="num">30</span> LOAD_FAST          <span class="num">2</span> (i)
+             <span class="num">32</span> LOAD_CONST         <span class="num">2</span> (<span class="num">1</span>)
+             <span class="num">34</span> BINARY_OP         <span class="num">13</span> (+=)
+             <span class="num">38</span> STORE_FAST         <span class="num">2</span> (i)
+             <span class="num">40</span> <span class="kw">JUMP_BACKWARD</span>     <span class="num">16</span> (to <span class="num">10</span>)
+  <span class="num">7</span>     &gt;&gt;   <span class="num">42</span> RETURN_FAST        <span class="num">1</span> (s)</code></pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-head"><span>sum_for(n) — C 级 GET_ITER + FOR_ITER</span><button class="copy-btn">复制</button></div>
+            <pre><code><span class="cm"># s = 0; for i in range(n): s += i</span>
+  <span class="num">2</span>           <span class="num">2</span> LOAD_CONST         <span class="num">1</span> (<span class="num">0</span>)
+              <span class="num">4</span> STORE_FAST         <span class="num">1</span> (s)
+  <span class="num">3</span>           <span class="num">6</span> LOAD_GLOBAL        <span class="num">1</span> (range + NULL)
+             <span class="num">16</span> LOAD_FAST          <span class="num">0</span> (n)
+             <span class="num">18</span> CALL               <span class="num">1</span>
+             <span class="num">26</span> <span class="kw">GET_ITER</span>
+        &gt;&gt;   <span class="num">28</span> <span class="kw">FOR_ITER</span>           <span class="num">7</span> (to <span class="num">46</span>)
+             <span class="num">32</span> STORE_FAST         <span class="num">2</span> (i)
+  <span class="num">4</span>          <span class="num">34</span> LOAD_FAST          <span class="num">1</span> (s)
+             <span class="num">36</span> LOAD_FAST          <span class="num">2</span> (i)
+             <span class="num">38</span> BINARY_OP         <span class="num">13</span> (+=)
+             <span class="num">42</span> STORE_FAST         <span class="num">1</span> (s)
+             <span class="num">44</span> <span class="kw">JUMP_BACKWARD</span>      <span class="num">9</span> (to <span class="num">28</span>)
+  <span class="num">3</span>     &gt;&gt;   <span class="num">46</span> END_FOR
+  <span class="num">5</span>          <span class="num">48</span> RETURN_FAST        <span class="num">1</span> (s)</code></pre>
+          </div>
+        </div>
+        <p>自 Python 3.11 起，CPython 引入<strong>自适应专化解释器（Adaptive Specializing Interpreter）</strong>与内联缓存，热点循环中的 <code>BINARY_OP</code>、<code>COMPARE_OP</code> 和 <code>FOR_ITER</code> 会被运行时原地特化为 <code>FOR_ITER_RANGE</code> 等快速指令，并在 3.13 引入实验性复制-修补（Copy-and-Patch）JIT 编译器进一步消除分发开销。</p>
+
+        <h3 class="sec-title" id="sec-5-2">5.2 <code>while</code> 与 <code>for</code> 性能差异根因解析</h3>
+        <div class="fig-box">
+          <svg viewBox="0 0 640 148" width="100%" height="auto" role="img" aria-label="四种累加方式相对开销概念示意">
+            <g font-family="sans-serif" font-size="11.5" fill="var(--ink)">
+              <text x="10" y="26">while 标量循环 (i += 1)</text>
+              <rect x="195" y="13" width="380" height="18" fill="var(--accent-red)" />
+              <text x="582" y="26" font-family="monospace" font-size="11">~1.00×</text>
+
+              <text x="10" y="58">for i in range(n)</text>
+              <rect x="195" y="45" width="210" height="18" fill="var(--accent-blue)" />
+              <text x="412" y="58" font-family="monospace" font-size="11">~0.55×</text>
+
+              <text x="10" y="90">sum(range(n)) (C 层循环)</text>
+              <rect x="195" y="77" width="88" height="18" fill="var(--accent-green)" />
+              <text x="290" y="90" font-family="monospace" font-size="11">~0.23×</text>
+
+              <text x="10" y="122">n*(n-1)//2 (闭式公式 O(1))</text>
+              <rect x="195" y="109" width="8" height="18" fill="var(--ink)" />
+              <text x="210" y="122" font-family="monospace" font-size="11">&lt;0.01×</text>
+
+              <line x1="195" y1="6" x2="195" y2="136" stroke="var(--line-heavy)" stroke-width="1" />
+            </g>
+          </svg>
+        </div>
+        <div class="fig-cap"><strong>图 2：</strong>四种整数累加方式的相对字节码/CPU 开销概念示意（非特定硬件基准实测值）。<code>while</code> 每轮需多出 <code>LOAD_FAST</code>、<code>COMPARE_OP</code>、<code>POP_JUMP_IF_FALSE</code>、<code>BINARY_OP</code> 与 <code>STORE_FAST</code> 计数维护；<code>for</code> 将递增下沉至 C 层 <code>rangeiter_next</code>。</div>
+
+        <h3 class="sec-title" id="sec-5-3">5.3 内存模型与遍历中修改容器的本质差异</h3>
+        <p><code>list</code> 迭代器对象在 C 层维护不可见的整型字段 <code>it_index</code>，每次 <code>__next__</code> 读取 <code>ob_item[it_index++]</code>。若在 <code>for x in lst:</code> 中调用 <code>lst.remove(x)</code>，后续元素整体左移而 <code>it_index</code> 仍递增，导致相邻元素被静默跳过。对于 <code>dict</code>，底层哈希表维护版本号 <code>ma_version_tag</code>，遍历中增删键触发 <code>RuntimeError: dictionary changed size during iteration</code>。采用 <code>while</code> 显式游标（仅在未删除时 <code>i += 1</code>）或原地过滤可完全避免该故障。</p>
+
+        <h3 class="sec-title" id="sec-5-4">5.4 向量化与 C 扩展替代路径表</h3>
+        <div class="table-wrap">
+          <table class="booktabs">
+            <thead>
+              <tr><th>手写循环模式</th><th>标准库 / C 扩展替代</th><th>核心优势</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>i = 0; while True: ... i += 1</code></td><td><code>itertools.count(start, step)</code></td><td>C 层无界计数器，配合 <code>zip</code> / <code>islice</code> 使用。</td></tr>
+              <tr><td>循环前缀满足条件时收集</td><td><code>itertools.takewhile(pred, it)</code></td><td>惰性短路，避免物化完整列表。</td></tr>
+              <tr><td>寻找首个满足条件元素</td><td><code>any(...)</code> / <code>next((x for x in it if p(x)), default)</code></td><td>命中即停，零多余迭代。</td></tr>
+              <tr><td>标量数组逐元素数学迭代</td><td><code>NumPy</code> 向量化运算（如 <code>np.cumsum(a)</code>）</td><td>释放 SIMD 指令集，消除 Python 字节码循环。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-cap"><strong>表 7：</strong>常见手写循环的 C 扩展与向量化替代方案。</div>
+      </section>
+
+      <!-- ====================================================================
+           CHAPTER 6 — CORE INTERACTIVE COMPARISON LAB
+           ==================================================================== -->
+      <section class="chapter" id="ch6">
+        <h2 class="ch-title">6 <code>while</code> vs <code>for</code> 全维对比与交互分析实验室</h2>
+
+        <h3 class="sec-title" id="sec-6-1">6.1 18 维度系统对比三线表</h3>
+        <div class="table-wrap">
+          <table class="booktabs">
+            <thead>
+              <tr><th style="width:18%;">维度</th><th style="width:41%;"><code>while</code> 循环</th><th style="width:41%;"><code>for</code> 循环</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>1. 可计算理论模型</td><td>μ-递归（无界最小化，图灵完备）</td><td>结构迭代 / 有限或惰性序列遍历</td></tr>
+              <tr><td>2. 驱动机制</td><td>布尔谓词求值（<code>PyObject_IsTrue</code>）</td><td>迭代器协议（<code>__iter__</code> / <code>__next__</code>）</td></tr>
+              <tr><td>3. 语法结构</td><td><code>while expr: ... [else: ...]</code></td><td><code>for target in iter: ... [else: ...]</code></td></tr>
+              <tr><td>4. 终止性保证</td><td>无语法级保证，易写死循环</td><td>有限容器自动抛出 <code>StopIteration</code> 终止</td></tr>
+              <tr><td>5. 状态变量位置</td><td>分散于循环前、条件头及循环体</td><td>集中封装在迭代器对象内部</td></tr>
+              <tr><td>6. 字节码核心指令</td><td><code>COMPARE_OP</code> + <code>POP_JUMP_IF_FALSE</code></td><td><code>GET_ITER</code> + <code>FOR_ITER</code> + <code>END_FOR</code></td></tr>
+              <tr><td>7. 变量作用域泄漏</td><td>头部 <code>:=</code> 与循环体均泄漏至外层</td><td>目标变量 <code>target</code> 同样泄漏至外层</td></tr>
+              <tr><td>8. 空输入行为</td><td>条件首次为假，跳过体直接进 <code>else</code></td><td>立即触发 <code>StopIteration</code>，直接进 <code>else</code></td></tr>
+              <tr><td>9. <code>else</code> 语义</td><td>未触发 <code>break</code> 自然结束时执行</td><td>未触发 <code>break</code> 自然耗尽时执行</td></tr>
+              <tr><td>10. 索引获取方式</td><td>手动维护 <code>i = 0</code> 与 <code>i += 1</code></td><td>内置 <code>enumerate(iterable, start=0)</code></td></tr>
+              <tr><td>11. 动态增删安全性</td><td>显式游标或 <code>deque</code> 消费安全</td><td>遍历中增删 <code>list</code> 跳项，<code>dict</code> 抛异常</td></tr>
+              <tr><td>12. 浮点收敛适配</td><td>原生适配 <code>while abs(dx) &gt; eps:</code></td><td>不原生适配，需硬编码上限配合 <code>break</code></td></tr>
+              <tr><td>13. 嵌套拍平能力</td><td>难以拍平（动态状态依赖）</td><td><code>itertools.product</code> 直接降维拍平</td></tr>
+              <tr><td>14. 异步变体</td><td><strong>无</strong> <code>async while</code> 关键字</td><td>原生 <code>async for</code>（<code>__aiter__</code> / <code>__anext__</code>）</td></tr>
+              <tr><td>15. 推导式支持</td><td><strong>无</strong> <code>while</code> 推导式</td><td>支持列表/集合/字典推导式及生成器表达式</td></tr>
+              <tr><td>16. 惰性流表达</td><td>配合生成器函数 <code>yield</code></td><td>原生消费任意生成器与惰性流</td></tr>
+              <tr><td>17. 典型错误模式</td><td>死循环、<code>continue</code> 跳更新、差一错误</td><td>原地删除跳项、误修改已耗尽迭代器</td></tr>
+              <tr><td>18. 相对执行效率</td><td>标量计数较慢（更多字节码分发）</td><td>较快（C 层 <code>FOR_ITER</code> 专化加速）</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-cap"><strong>表 8：</strong><code>while</code> 与 <code>for</code> 的 18 维度系统技术对比。</div>
+
+        <h3 class="sec-title" id="sec-6-2">6.2 可计算性理论与机械等价转换（交互式 4 步脱糖转换台）</h3>
+        <p><strong>定理：</strong>任意有限或无限 <code>for</code> 循环均可机械脱糖（Desugaring）为等价的 <code>while</code> 循环；反之，依赖运行期外部状态或非线性收敛条件的 <code>while</code> 无法直接改写为有限已知范围的 <code>for</code>。拖动滑块或点击步骤按钮逐步观察脱糖过程：</p>
+
+        <div class="note-box blue" style="padding:10px 12px;">
+          <div class="filter-bar" style="justify-content:space-between;">
+            <div>
+              <button class="act-btn active" data-ds="0">Step 0 原始 for</button>
+              <button class="act-btn" data-ds="1">Step 1 显式 iter()</button>
+              <button class="act-btn" data-ds="2">Step 2 while + next()</button>
+              <button class="act-btn" data-ds="3">Step 3 精确还原 else</button>
+            </div>
+            <label style="font-size:12px;">步骤滑块 <input type="range" id="desugarRange" min="0" max="3" value="0" style="vertical-align:middle;" /></label>
+          </div>
+          <div class="code-box" style="margin:6px 0;">
+            <div class="code-head"><span id="dsTitle">Step 0：原始 for...else 语句</span><button class="copy-btn">复制</button></div>
+            <pre id="dsCode"></pre>
+          </div>
+          <div id="dsNote" style="font-size:12.5px; color:var(--ink-secondary);"></div>
+        </div>
+
+        <h3 class="sec-title" id="sec-6-3">6.3 12 场景左右并排对照分析器</h3>
+        <div class="filter-bar" id="scFilterBar">
+          <button class="act-btn active" data-cat="all">全部 (12)</button>
+          <button class="act-btn" data-cat="basic">基础与索引</button>
+          <button class="act-btn" data-cat="io">流与IO</button>
+          <button class="act-btn" data-cat="mut">容器变异</button>
+          <button class="act-btn" data-cat="algo">算法与数值</button>
+          <button class="act-btn" data-cat="ctrl">控制与并发</button>
+          <label style="margin-left:auto; font-size:12px; cursor:pointer;"><input type="checkbox" id="chkDiffHi" checked /> 高亮关键差异行</label>
+        </div>
+        <div class="sc-layout">
+          <div class="sc-list" id="scList"></div>
+          <div id="scDetail"></div>
+        </div>
+
+        <h3 class="sec-title" id="sec-6-4">6.4 六维度交互式选型决策引擎</h3>
+        <div class="dec-grid">
+          <div style="border:1px solid var(--line); background:var(--bg-surface); padding:8px 12px;" id="decQuestions">
+            <div class="dec-q"><span><strong>D1</strong> 迭代域是否可预先枚举或遵循迭代器协议？</span><div class="dec-opts" data-d="d1"><button class="sel" data-v="1">是</button><button data-v="0">否</button></div></div>
+            <div class="dec-q"><span><strong>D2</strong> 步长/下一步状态是否依赖循环体动态计算？</span><div class="dec-opts" data-d="d2"><button data-v="1">是</button><button class="sel" data-v="0">否</button></div></div>
+            <div class="dec-q"><span><strong>D3</strong> 迭代过程中是否会向正在遍历的容器增删？</span><div class="dec-opts" data-d="d3"><button data-v="1">是</button><button class="sel" data-v="0">否</button></div></div>
+            <div class="dec-q"><span><strong>D4</strong> 是否需要浮点容差 / 不动点收敛判停？</span><div class="dec-opts" data-d="d4"><button data-v="1">是</button><button class="sel" data-v="0">否</button></div></div>
+            <div class="dec-q"><span><strong>D5</strong> 是否有明确最大步数 / 超时防失控需求？</span><div class="dec-opts" data-d="d5"><button data-v="1">是</button><button class="sel" data-v="0">否</button></div></div>
+            <div class="dec-q" style="border-bottom:none;"><span><strong>D6</strong> 是否为性能敏感的纯数值标量遍历？</span><div class="dec-opts" data-d="d6"><button data-v="1">是</button><button class="sel" data-v="0">否</button></div></div>
+          </div>
+          <div style="border:1px solid var(--line); background:var(--bg-surface); padding:10px 12px;" id="decOutput"></div>
+        </div>
+      </section>
+
+      <!-- ====================================================================
+           CHAPTER 7 — INTERACTIVE STEP-BY-STEP DEBUGGER & TRACE LAB
+           ==================================================================== -->
+      <section class="chapter" id="ch7">
+        <h2 class="ch-title">7 交互式单步状态追踪与学术 Trace 实验室</h2>
+        <div class="tab-bar" id="dbgPresetTabs">
+          <button class="tab-btn active" data-preset="gcd">1. gcd_euclid.py</button>
+          <button class="tab-btn" data-preset="bsearch">2. binary_search.py</button>
+          <button class="tab-btn" data-preset="prime">3. while_else_prime.py</button>
+          <button class="tab-btn" data-preset="float">4. float_trap.py</button>
+          <button class="tab-btn" data-preset="lockstep">5. for_desugar_lockstep.py</button>
+          <button class="tab-btn" data-preset="bfs">6. bfs_queue_while.py</button>
+        </div>
+
+        <div class="dbg-shell">
+          <div class="dbg-controls">
+            <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+              <button class="act-btn" id="btnDbgReset">[重置]</button>
+              <button class="act-btn" id="btnDbgPrev">[上一步]</button>
+              <button class="act-btn primary" id="btnDbgNext">[单步 ▸]</button>
+              <button class="act-btn" id="btnDbgRun">[运行]</button>
+              <label>步速
+                <select id="dbgSpeed">
+                  <option value="500">0.50s</option>
+                  <option value="250" selected>0.25s</option>
+                  <option value="80">0.08s</option>
+                </select>
+              </label>
+            </div>
+            <div style="font-family:var(--font-mono); font-size:11.5px;">
+              <span id="dbgStepText">Step 0 / 0</span> ·
+              <span id="dbgInvBadge" class="tag">INV: IDLE</span>
+            </div>
+          </div>
+
+          <div class="dbg-params" id="dbgParams"></div>
+
+          <div class="dbg-body" id="dbgBody">
+            <div class="dbg-code-pane" id="dbgCodePane"></div>
+            <div class="dbg-code-pane" id="dbgCodePaneRight" style="display:none;"></div>
+            <div class="dbg-state-pane">
+              <div>
+                <div style="font-family:var(--font-sans); font-size:11px; font-weight:700; margin-bottom:2px;">条件求值 / 控制状态</div>
+                <div id="dbgCondBox" style="font-family:var(--font-mono); font-size:11.5px; padding:3px 6px; border:1px solid var(--line); background:var(--bg-page);">—</div>
+              </div>
+              <div>
+                <div style="font-family:var(--font-sans); font-size:11px; font-weight:700; margin-bottom:2px;"><code>locals()</code> 变量快照</div>
+                <div class="table-wrap" style="margin:0;">
+                  <table class="booktabs" style="font-family:var(--font-mono); font-size:11.5px;">
+                    <thead><tr><th>变量</th><th>类型</th><th>当前值</th><th>上一步</th></tr></thead>
+                    <tbody id="dbgWatchBody"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div>
+                <div style="font-family:var(--font-sans); font-size:11px; font-weight:700; margin-bottom:2px;"><code>stdout</code> 输出缓冲区</div>
+                <div class="stdout-pane" id="dbgStdout">(empty)</div>
+              </div>
+              <div id="dbgNote" style="font-size:12px; color:var(--ink-secondary); border-left:2px solid var(--accent-blue); padding-left:6px;">点击 [单步 ▸] 开始追踪。</div>
+            </div>
+          </div>
+
+          <div class="trace-wrap">
+            <div style="display:flex; justify-content:space-between; align-items:center; font-family:var(--font-sans); font-size:12px;">
+              <strong>学术 Trace 执行轨迹表（已执行步骤）</strong>
+              <div style="display:flex; gap:6px;">
+                <button class="act-btn" id="btnToggleTrace">[收起]</button>
+                <button class="act-btn" id="btnCopyTrace">[复制为 Markdown 表格]</button>
+              </div>
+            </div>
+            <div class="table-wrap" id="traceTableContainer" style="max-height:210px; overflow-y:auto; margin:6px 0 0;">
+              <table class="booktabs" style="font-family:var(--font-mono); font-size:11px;">
+                <thead><tr><th>Step</th><th>Line</th><th>变量快照</th><th>条件真值</th><th>说明</th></tr></thead>
+                <tbody id="traceBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ====================================================================
+           CHAPTER 8 — BUG TAXONOMY, REVIEW CHECKLIST, QUIZ
+           ==================================================================== -->
+      <section class="chapter" id="ch8">
+        <h2 class="ch-title">8 缺陷图谱、审查清单与诊断测验</h2>
+
+        <h3 class="sec-title" id="sec-8-1">8.1 12 大高频缺陷图谱</h3>
+        <div class="filter-bar" id="bugFilterBar">
+          <button class="act-btn active" data-bcat="all">全部 (12)</button>
+          <button class="act-btn" data-bcat="loop">死循环与边界</button>
+          <button class="act-btn" data-bcat="sem">语义与作用域</button>
+          <button class="act-btn" data-bcat="mut">容器与异常</button>
+        </div>
+        <div class="table-wrap">
+          <table class="booktabs">
+            <thead>
+              <tr><th style="width:6%;">#</th><th style="width:17%;">故障名称</th><th style="width:27%;">最小反例</th><th style="width:25%;">故障机理</th><th style="width:25%;">规范修复</th></tr>
+            </thead>
+            <tbody id="bugTableBody"></tbody>
+          </table>
+        </div>
+        <div class="table-cap"><strong>表 9：</strong>Python <code>while</code> 循环 12 大高频缺陷图谱。</div>
+
+        <h3 class="sec-title" id="sec-8-2">8.2 生产代码审查 10 点交互清单</h3>
+        <div class="filter-bar" style="justify-content:space-between;">
+          <span id="chkProgress" style="font-size:12px; font-weight:600;">已完成：0 / 10</span>
+          <div style="display:flex; gap:6px;">
+            <button class="act-btn" id="btnChkAll">[全选]</button>
+            <button class="act-btn" id="btnChkReset">[重置]</button>
+            <button class="act-btn" id="btnChkCopy">[复制审查结果 Markdown]</button>
+          </div>
+        </div>
+        <div id="chkList" style="border:1px solid var(--line); background:var(--bg-surface);"></div>
+
+        <h3 class="sec-title" id="sec-8-3">8.3 学术诊断测验（8 题）</h3>
+        <div class="filter-bar" style="justify-content:space-between;">
+          <span id="quizSummary" style="font-size:12px; font-weight:600;">总分：0 / 8</span>
+          <button class="act-btn" id="btnQuizReset">[全部重做]</button>
+        </div>
+        <div id="quizContainer"></div>
+      </section>
+
+      <!-- ====================================================================
+           APPENDIX A
+           ==================================================================== -->
+      <section class="chapter" id="app-a">
+        <h2 class="ch-title">附录 A：Python 版本演进时间线（<code>while</code> 与迭代机制）</h2>
+        <div class="table-wrap">
+          <table class="booktabs">
+            <thead>
+              <tr><th style="width:14%;">版本</th><th style="width:22%;">关联 PEP / 特性</th><th style="width:64%;">对 <code>while</code> 与迭代机制的精确影响</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>2.x / 3.0</td><td>PEP 234 / 3114</td><td>确立迭代器协议（<code>__iter__</code> / <code>__next__</code>），将 <code>range</code> 惰性化，统一 <code>while</code> 真值方法为 <code>__bool__</code>。</td></tr>
+              <tr><td>3.8</td><td>PEP 572 / bpo-32489</td><td>引入海象运算符 <code>:=</code> 支持在 <code>while</code> 条件中内联绑定；解除在 <code>finally</code> 子句内使用 <code>continue</code> 的语法限制。</td></tr>
+              <tr><td>3.9</td><td>PEP 617</td><td>切换至 PEG 解析器，<code>while_stmt</code> 正式采用 <code>named_expression</code> 产生式并改进语法报错提示。</td></tr>
+              <tr><td>3.11</td><td>Faster CPython</td><td>引入自适应专化解释器与 <code>JUMP_BACKWARD</code> 字节码，热点循环算术/比较指令运行期动态特化。</td></tr>
+              <tr><td>3.12</td><td>PEP 709 / VM 优化</td><td>引入融合 <code>FOR_ITER</code> / <code>END_FOR</code>，并内联列表/集合/字典推导式消除临时函数帧开销。</td></tr>
+              <tr><td>3.13</td><td>PEP 703 / 744</td><td>新增实验性无 GIL 自由线程构建与 Copy-and-Patch JIT 编译器，进一步降低循环分发成本。</td></tr>
+              <tr><td>3.14</td><td>PEP 765</td><td>对在 <code>finally</code> 块中执行 <code>break</code> / <code>continue</code> / <code>return</code>（静默吞没异常）发出 <code>SyntaxWarning</code>。</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ====================================================================
+           APPENDIX B
+           ==================================================================== -->
+      <section class="chapter" id="app-b">
+        <h2 class="ch-title">附录 B：核心术语表与规范参考文献</h2>
+        <div class="grid-2" style="font-size:12.5px;">
+          <div>
+            <ul>
+              <li><strong>CFG（控制流图）：</strong>用节点表示基本块、有向边表示可能跳转路径的程序结构图。</li>
+              <li><strong>Loop Invariant（循环不变式）：</strong>在循环初始化前与每次迭代后均保持为真的逻辑断言。</li>
+              <li><strong>Variant Function（变体函数）：</strong>取值于良基集合（如 ℕ）且每轮严格递减的终止性度量函数。</li>
+              <li><strong>Sentinel（哨兵值）：</strong>标识输入流或数据结构遍历结束的特殊约定值（如 <code>b""</code>、<code>None</code>）。</li>
+              <li><strong>Desugaring（脱糖）：</strong>将高级语法糖机械等价转换为更基础核心语法的过程。</li>
+              <li><strong>Iterator Protocol（迭代器协议）：</strong>要求对象实现 <code>__iter__</code> 与 <code>__next__</code> 并在耗尽时抛出 <code>StopIteration</code>。</li>
+            </ul>
+          </div>
+          <div>
+            <ul>
+              <li><strong>PEG Grammar：</strong>基于有序选择（Ordered Choice）的无二义性解析表达式文法。</li>
+              <li><strong>Truthiness（真值性）：</strong>任意对象经 <code>PyObject_IsTrue</code> 映射为布尔真假的规则。</li>
+              <li><strong>Short-Circuit Evaluation（短路求值）：</strong><code>and</code> / <code>or</code> 一旦确定结果即停止求值右侧表达式。</li>
+              <li><strong>Rich Comparison（富比较）：</strong><code>__lt__</code>、<code>__eq__</code> 等支持自定义类型比较语义的魔术方法。</li>
+              <li><strong>Off-by-one Error（差一错误）：</strong>因开闭区间边界混用导致的少迭代或多迭代 1 次故障。</li>
+              <li><strong>OSR（栈上替换）：</strong>JIT 编译器在长运行循环内部直接将解释执行切换为机器码的技术。</li>
+            </ul>
+          </div>
+        </div>
+        <h4 class="sub-title">参考文献与官方规范</h4>
+        <ol style="font-size:12px; color:var(--ink-secondary);">
+          <li>Python Software Foundation. <em>The Python Language Reference</em>, §8.2 The <code>while</code> statement &amp; §8.3 The <code>for</code> statement.</li>
+          <li>Python Software Foundation. <em>Data Model</em>, §3.3.1 Basic customization (<code>__bool__</code>, <code>__len__</code>).</li>
+          <li>Van Rossum, G., Warsaw, B., Coghlan, N. <em>PEP 8 — Style Guide for Python Code</em>.</li>
+          <li>Yee, K.-P. <em>PEP 234 — Iterators</em>; Bethard, S. et al. <em>PEP 572 — Assignment Expressions</em>.</li>
+          <li>Van Rossum, G., Galindo Salgado, P., et al. <em>PEP 617 — New PEG parser for CPython</em>; <em>PEP 765 — Disallow return/break/continue that exit a finally block</em>.</li>
+          <li>Hoare, C. A. R. (1969). An axiomatic basis for computer programming. <em>Communications of the ACM</em>, 12(10), 576–580.</li>
+        </ol>
+      </section>
+
+    </div>
+  </main>
+
+  <div class="toast" id="toast">已复制</div>
+
+  <script>
+    /* ========================================================================
+       0. UTILITIES: TOAST, COPY, THEME, DENSITY, READING PROGRESS, TOC
+       ======================================================================== */
+    const toast = document.getElementById('toast');
+    let toastTimer = null;
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 1500);
+    }
+
+    function copyText(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('已复制到剪贴板');
+      } catch (_) {
+        showToast('复制失败');
+      }
+      document.body.removeChild(ta);
+    }
+
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('.copy-btn');
+      if (!btn) return;
+      const box = btn.closest('.code-box');
+      const pre = box ? box.querySelector('pre') : null;
+      if (pre) copyText(pre.innerText);
+    });
+
+    // Theme & Density with safe localStorage
+    const btnTheme = document.getElementById('btnTheme');
+    const btnDensity = document.getElementById('btnDensity');
+    function applyTheme(t) {
+      document.documentElement.setAttribute('data-theme', t);
+      btnTheme.textContent = t === 'night' ? '[主题: 夜读]' : '[主题: 纸本]';
+      try { localStorage.setItem('mono_theme', t); } catch (_) {}
+    }
+    const densityCycle = ['default', 'compact', 'standard'];
+    const densityLabels = { default: '[密度: 默认]', compact: '[密度: 紧缩]', standard: '[密度: 标准]' };
+    function applyDensity(d) {
+      document.documentElement.setAttribute('data-density', d);
+      btnDensity.textContent = densityLabels[d] || densityLabels.default;
+      try { localStorage.setItem('mono_density', d); } catch (_) {}
+    }
+    btnTheme.addEventListener('click', () => {
+      const next = document.documentElement.getAttribute('data-theme') === 'night' ? 'paper' : 'night';
+      applyTheme(next);
+    });
+    btnDensity.addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-density') || 'default';
+      const next = densityCycle[(densityCycle.indexOf(cur) + 1) % densityCycle.length];
+      applyDensity(next);
+    });
+    document.getElementById('btnPrint').addEventListener('click', () => window.print());
+    try {
+      const t = localStorage.getItem('mono_theme'); if (t) applyTheme(t);
+      const d = localStorage.getItem('mono_density'); if (d) applyDensity(d);
+    } catch (_) {}
+
+    // Reading Progress Rail
+    const rail = document.getElementById('progressRail');
+    window.addEventListener('scroll', () => {
+      const h = document.documentElement.scrollHeight - window.innerHeight;
+      const pct = h > 0 ? Math.min(100, Math.max(0, (window.scrollY / h) * 100)) : 0;
+      rail.style.width = pct.toFixed(1) + '%';
+    }, { passive: true });
+
+    // Mobile TOC toggle & search filter
+    const sidebar = document.getElementById('sidebar');
+    document.getElementById('btnTocToggle').addEventListener('click', () => sidebar.classList.toggle('open'));
+    document.querySelectorAll('.toc-item').forEach(a => a.addEventListener('click', () => sidebar.classList.remove('open')));
+    document.getElementById('tocSearch').addEventListener('input', (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      document.querySelectorAll('.toc-item').forEach(a => {
+        a.classList.toggle('hidden', q !== '' && !a.textContent.toLowerCase().includes(q));
+      });
+    });
+
+    const tocSpy = new IntersectionObserver((entries) => {
+      entries.forEach(en => {
+        if (en.isIntersecting) {
+          document.querySelectorAll('.toc-item').forEach(a => a.classList.remove('active'));
+          const hit = document.querySelector(`.toc-item[href="#${en.target.id}"]`);
+          if (hit) hit.classList.add('active');
+        }
+      });
+    }, { rootMargin: '-10% 0px -75% 0px' });
+    document.querySelectorAll('section.chapter, h3.sec-title').forEach(el => tocSpy.observe(el));
+
+    // Helper: Escaping HTML
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    /* ========================================================================
+       3.1 SEVEN ENGINEERING PARADIGMS SWITCHER
+       ======================================================================== */
+    const paradigms = {
+      counter: {
+        std: `i = 0\nwhile i < n:\n    process(i)\n    i += 1`,
+        bad: `i = 0\nwhile i <= n:   # 差一错误: 多执行 1 次\n    process(i)\n    # 若忘写 i += 1 则死循环`,
+        alt: `for i in range(n):\n    process(i)  # C 层 rangeiter_next 更快`,
+        note: '时间复杂度 O(n)，空间 O(1)。若步长固定且无需循环内改写索引，优先改用 for + range(n)。'
+      },
+      sentinel: {
+        std: `while (chunk := stream.read(4096)) != b"":\n    sink.write(chunk)`,
+        bad: `while chunk := stream.read(4096) != b"":\n    # BUG: != 优先级高于 :=, chunk 为 bool\n    sink.write(chunk)`,
+        alt: `for chunk in iter(lambda: stream.read(4096), b""):\n    sink.write(chunk)`,
+        note: '终止前提：底层流在 EOF 时必返回哨兵值 b""。双参数 iter() 可将哨兵判断下沉至 C 层。'
+      },
+      inf: {
+        std: `while True:\n    req = recv()\n    if req is None:\n        break\n    handle(req)`,
+        bad: `flag = True\nwhile flag:\n    req = recv()\n    if req is None: flag = False\n    handle(req)  # BUG: None 仍被传入 handle`,
+        alt: `for req in iter(recv, None):\n    handle(req)`,
+        note: 'while True + 守卫 break 是 Python 表达“至少执行一次”及前置终止检验的标准惯用法。'
+      },
+      fsm: {
+        std: `state, i, tokens = "START", 0, []\nwhile state != "EOF":\n    ch = text[i] if i < len(text) else ""\n    if state == "START":\n        state = "NUM" if ch.isdigit() else "EOF"\n    elif state == "NUM":\n        if not ch.isdigit(): state = "EOF"\n        else: tokens.append(ch); i += 1`,
+        bad: `for ch in text:\n    # 难以在不回退/重放当前字符的前提下\n    # 表达多字符词法状态转移`,
+        alt: `import re\ntokens = re.findall(r"\\d+", text)`,
+        note: '有限状态机转移路径由输入驱动，终止前提是状态图存在不可逆的到达 EOF 路径。'
+      },
+      newton: {
+        std: `def sqrt_newton(a, eps=1e-12, max_iter=100):\n    x, step = max(a, 1.0), 0\n    while abs(x*x - a) > eps and step < max_iter:\n        x = 0.5 * (x + a / x)\n        step += 1\n    return x`,
+        bad: `x = a\nwhile x * x != a:  # 浮点误差导致永不收敛\n    x = 0.5 * (x + a / x)`,
+        alt: `import math\nans = math.sqrt(a)`,
+        note: '牛顿法局部二次收敛；工程上必须配合 eps 容差与 max_iter 看门狗双控。'
+      },
+      deque: {
+        std: `from collections import deque\nq = deque(roots)\nwhile q:\n    node = q.popleft()\n    q.extend(node.children)`,
+        bad: `q = list(roots)\nwhile q:\n    node = q.pop(0)  # O(n) 搬移 -> 总体 O(n^2)\n    q.extend(node.children)`,
+        alt: `# 无内置纯 for 替代；BFS 队列动态增长天然契合 while q:`,
+        note: '使用 deque.popleft() 保持出队 O(1)；终止前提是遍历图为有限图且配合 visited 集合去重。'
+      },
+      backoff: {
+        std: `import random, time\nattempt, base = 0, 0.2\nwhile attempt < 5:\n    try:\n        return call_api()\n    except TimeoutError:\n        attempt += 1\n        time.sleep(base * (2 ** attempt) + random.uniform(0, 0.1))\nraise RuntimeError("Retries exhausted")`,
+        bad: `while True:\n    try: return call_api()\n    except Exception: pass  # 无上限、吞异常、无退避风暴`,
+        alt: `for attempt in range(1, 6):\n    # 定次重试亦可用 for...else 表达耗尽`,
+        note: '仅捕获可重试异常并加入随机抖动（Jitter），防止雪崩式惊群重试。'
+      }
+    };
+
+    const pView = document.getElementById('paradigmView');
+    function renderParadigm(key) {
+      const p = paradigms[key];
+      pView.innerHTML = `
+        <div class="grid-3">
+          <div class="code-box good"><div class="code-head"><span>标准规范写法</span><button class="copy-btn">复制</button></div><pre><code>${esc(p.std)}</code></pre></div>
+          <div class="code-box bad"><div class="code-head"><span>常见错误 / 劣质写法</span><button class="copy-btn">复制</button></div><pre><code>${esc(p.bad)}</code></pre></div>
+          <div class="code-box"><div class="code-head"><span>等价重构写法</span><button class="copy-btn">复制</button></div><pre><code>${esc(p.alt)}</code></pre></div>
+        </div>
+        <div class="note-box blue" style="margin-top:0;"><strong>复杂度与终止前提：</strong>${p.note}</div>`;
+    }
+    document.getElementById('paradigmTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('.tab-btn');
+      if (!b) return;
+      document.querySelectorAll('#paradigmTabs .tab-btn').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      renderParadigm(b.dataset.p);
+    });
+    renderParadigm('counter');
+
+    /* ========================================================================
+       6.2 INTERACTIVE 4-STEP DESUGARING CONVERTER
+       ======================================================================== */
+    const desugarSteps = [
+      {
+        title: 'Step 0：原始 for...else 语句',
+        note: '高级语法糖：隐式调用迭代器协议并在自然耗尽时执行 fallback()。',
+        lines: [
+          ['', 'for x in iterable:'],
+          ['', '    body(x)'],
+          ['', 'else:'],
+          ['', '    fallback()']
+        ]
+      },
+      {
+        title: 'Step 1：显式获取迭代器对象',
+        note: '首先对 iterable 执行一次 iter(iterable) 获取独立迭代器状态对象 _it。',
+        lines: [
+          ['added', '_it = iter(iterable)'],
+          ['', 'for x in _it:'],
+          ['', '    body(x)'],
+          ['', 'else:'],
+          ['', '    fallback()']
+        ]
+      },
+      {
+        title: 'Step 2：改写为 while True + try/next/StopIteration',
+        note: '每轮调用 next(_it)；捕获到 StopIteration 异常时退出循环。注意此版本尚未区分 break 与自然耗尽。',
+        lines: [
+          ['', '_it = iter(iterable)'],
+          ['added', 'while True:'],
+          ['added', '    try:'],
+          ['added', '        x = next(_it)'],
+          ['added', '    except StopIteration:'],
+          ['added', '        break'],
+          ['', '    body(x)']
+        ]
+      },
+      {
+        title: 'Step 3：精确还原 else（仅在 StopIteration 路径执行）',
+        note: '只有 StopIteration 分支调用 fallback() 并 break；若 body(x) 内执行 break，直接跳出 while 而不执行 fallback()。若 body 含 continue，则正常回跳 while True 拉取下一项。',
+        lines: [
+          ['', '_it = iter(iterable)'],
+          ['', 'while True:'],
+          ['', '    try:'],
+          ['', '        x = next(_it)'],
+          ['', '    except StopIteration:'],
+          ['crit', '        fallback()  # 仅正常耗尽触发'],
+          ['', '        break'],
+          ['', '    body(x)       # break 直接旁路 fallback()']
+        ]
+      }
+    ];
+    const dsTitle = document.getElementById('dsTitle');
+    const dsCode = document.getElementById('dsCode');
+    const dsNote = document.getElementById('dsNote');
+    const dsRange = document.getElementById('desugarRange');
+    function renderDesugar(step) {
+      const s = desugarSteps[step];
+      dsTitle.textContent = s.title;
+      dsNote.textContent = s.note;
+      dsRange.value = String(step);
+      document.querySelectorAll('[data-ds]').forEach(b => b.classList.toggle('active', Number(b.dataset.ds) === step));
+      dsCode.innerHTML = s.lines.map(([cls, txt]) => `<span class="dline ${cls}">${esc(txt)}</span>`).join('');
+    }
+    document.querySelectorAll('[data-ds]').forEach(b => b.addEventListener('click', () => renderDesugar(Number(b.dataset.ds))));
+    dsRange.addEventListener('input', (e) => renderDesugar(Number(e.target.value)));
+    renderDesugar(0);
+
+    /* ========================================================================
+       6.3 12-SCENARIO SIDE-BY-SIDE ANALYZER
+       ======================================================================== */
+    const scenarios = [
+      { id: 1, cat: 'basic', name: '1. 定次计数累加', rec: 'for', w: 's = i = 0\nwhile i < n:\n    s += i\n    i += 1', f: 's = 0\nfor i in range(n):\n    s += i', diff: [1,2,3], info: 'for 节省字节码且零漏增风险；纯数学累加更应直接用 sum(range(n)) 或闭式公式。' },
+      { id: 2, cat: 'basic', name: '2. 带下标遍历', rec: 'for', w: 'i = 0\nwhile i < len(arr):\n    print(i, arr[i])\n    i += 1', f: 'for i, v in enumerate(arr):\n    print(i, v)', diff: [1,2], info: 'enumerate() 同时解包索引与值，兼容无随机下标的生成器。' },
+      { id: 3, cat: 'basic', name: '3. 多序列并行迭代', rec: 'for', w: 'i = 0\nwhile i < min(len(a), len(b)):\n    pair(a[i], b[i])\n    i += 1', f: 'for x, y in zip(a, b):\n    pair(x, y)', diff: [1], info: 'Python 3.10+ 支持 zip(a, b, strict=True) 防止长度不一致静默截断。' },
+      { id: 4, cat: 'io', name: '4. 按哨兵分块读取流', rec: 'while', w: 'while (blk := f.read(4096)) != b"":\n    process(blk)', f: 'for blk in iter(lambda: f.read(4096), b""):\n    process(blk)', diff: [0], info: '海象运算符简洁清晰；无参调用时双参数 iter() 等价且优雅。' },
+      { id: 5, cat: 'mut', name: '5. 边遍历边原地删除', rec: 'while', w: 'i = 0\nwhile i < len(lst):\n    if bad(lst[i]): lst.pop(i)\n    else: i += 1', f: '# 危险: 索引跳过相邻元素\nfor x in lst:\n    if bad(x): lst.remove(x)', diff: [2,3], info: 'for 删除导致底层 list 左移漏删；如非原地要求，列表推导式最安全。' },
+      { id: 6, cat: 'mut', name: '6. 动态队列 BFS 消费', rec: 'while', w: 'q = deque([root])\nwhile q:\n    u = q.popleft()\n    q.extend(neighbors(u))', f: '# for 无法可靠表示动态扩展\n# 且 dict/set 会抛 RuntimeError', diff: [1,2], info: 'deque.popleft() 保持均摊 O(1)，while q: 直观映射队列空停机条件。' },
+      { id: 7, cat: 'algo', name: '7. 牛顿法浮点收敛', rec: 'while', w: 'x, k = a, 0\nwhile abs(x*x - a) > 1e-9 and k < 100:\n    x = 0.5*(x + a/x); k += 1', f: 'x = a\nfor _ in range(100):\n    if abs(x*x - a) <= 1e-9: break\n    x = 0.5*(x + a/x)', diff: [1], info: '收敛条件置于 while 头部语义最直观，配合 k < 100 双控防发散。' },
+      { id: 8, cat: 'algo', name: '8. 二分查找区间收敛', rec: 'while', w: 'lo, hi = 0, len(a)\nwhile lo < hi:\n    mid = (lo + hi) // 2\n    if a[mid] < t: lo = mid + 1\n    else: hi = mid', f: '# 纯 for 需强行计算 log2(len(a))\n# 可读性显著劣于 while', diff: [1,2,3], info: '左闭右开 [lo, hi) 严格保持区间单调收缩，时间 O(log n)。' },
+      { id: 9, cat: 'algo', name: '9. 无限序列枚举', rec: 'tie', w: 'n = 0\nwhile True:\n    yield n\n    n += 1', f: 'from itertools import count\nfor n in count(0):\n    yield n', diff: [1], info: '两者皆为惰性无界流；count() 在 C 层递增更紧凑。' },
+      { id: 10, cat: 'ctrl', name: '10. 查找首个满足谓词', rec: 'for', w: 'i = 0\nwhile i < len(a):\n    if p(a[i]): break\n    i += 1\nelse: return None', f'return next((x for x in a if p(x)), None)', diff: [0,1,2], info: '生成器 + next(default) 一行实现短路查找与默认值兜底。' },
+      { id: 11, cat: 'ctrl', name: '11. 跳出多层嵌套循环', rec: 'for', w: 'def f():\n    while r < R:\n        while c < C:\n            if ok(r,c): return (r,c)', f'from itertools import product\nfor r, c in product(range(R), range(C)):\n    if ok(r, c): return (r, c)', diff: [1], info: '静态笛卡尔积优先用 product 拍平；动态状态仍用函数早返回。' },
+      { id: 12, cat: 'ctrl', name: '12. 指数退避重试', rec: 'while', w: 'k = 0\nwhile k < max_r:\n    if try_call(): break\n    sleep(2**k); k += 1', f'for k in range(max_r):\n    if try_call(): break\n    sleep(2**k)', diff: [1], info: '固定最大重试次数时 for + else 更不易漏写 k += 1；按截止时间重试则用 while time.monotonic() < deadline。' }
+    ];
+
+    let curCat = 'all', curScId = 1;
+    const scList = document.getElementById('scList');
+    const scDetail = document.getElementById('scDetail');
+    const chkDiffHi = document.getElementById('chkDiffHi');
+
+    function fmtDiffCode(txt, diffIdx) {
+      const hi = chkDiffHi.checked;
+      return txt.split('\n').map((ln, idx) =>
+        `<span class="dline ${hi && diffIdx.includes(idx) ? 'added' : ''}">${esc(ln)}</span>`
+      ).join('');
+    }
+
+    function renderScenarios() {
+      const filtered = curCat === 'all' ? scenarios : scenarios.filter(s => s.cat === curCat);
+      if (!filtered.some(s => s.id === curScId)) curScId = filtered[0].id;
+      scList.innerHTML = filtered.map(s =>
+        `<button class="sc-item ${s.id === curScId ? 'active' : ''}" data-sid="${s.id}">${s.name}</button>`
+      ).join('');
+      const s = scenarios.find(x => x.id === curScId);
+      const recLabel = s.rec === 'for' ? '<span class="tag green">推荐: for</span>' : s.rec === 'while' ? '<span class="tag blue">推荐: while</span>' : '<span class="tag">推荐: 视场景等价</span>';
+      scDetail.innerHTML = `
+        <div style="margin-bottom:6px; display:flex; align-items:center; gap:8px;">
+          <strong style="font-size:13.5px;">${s.name}</strong> ${recLabel}
+        </div>
+        <div class="grid-2">
+          <div class="code-box"><div class="code-head"><span>while 实现</span><button class="copy-btn">复制</button></div><pre><code>${fmtDiffCode(s.w, s.diff)}</code></pre></div>
+          <div class="code-box"><div class="code-head"><span>for 实现</span><button class="copy-btn">复制</button></div><pre><code>${fmtDiffCode(s.f, s.diff)}</code></pre></div>
+        </div>
+        <div class="note-box blue" style="margin-top:0;"><strong>边界与结构评析：</strong>${s.info}</div>`;
+    }
+
+    document.getElementById('scFilterBar').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-cat]');
+      if (!b) return;
+      curCat = b.dataset.cat;
+      document.querySelectorAll('[data-cat]').forEach(x => x.classList.toggle('active', x === b));
+      renderScenarios();
+    });
+    scList.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-sid]');
+      if (!b) return;
+      curScId = Number(b.dataset.sid);
+      renderScenarios();
+    });
+    chkDiffHi.addEventListener('change', renderScenarios);
+    renderScenarios();
+
+    /* ========================================================================
+       6.4 6-DIMENSION DECISION ENGINE
+       ======================================================================== */
+    const dState = { d1: 1, d2: 0, d3: 0, d4: 0, d5: 0, d6: 0 };
+    const decOutput = document.getElementById('decOutput');
+    function evalDecision() {
+      let rec = 'for item in iterable', why = '迭代域预先确定且无动态指针/原地变异需求，直接利用 C 层 FOR_ITER。', tpl = 'for i, item in enumerate(iterable):\n    process(i, item)';
+      if (dState.d3 === 1) {
+        rec = 'while queue: (配合 collections.deque)';
+        why = '命中 D3：遍历中增删元素会破坏 for 迭代器偏移指针；使用 deque + while 保证 O(1) 队首出队与安全动态追加。';
+        tpl = 'from collections import deque\nq = deque(items)\nwhile q:\n    cur = q.popleft()\n    q.extend(expand(cur))';
+      } else if (dState.d4 === 1) {
+        rec = dState.d5 ? 'while abs(dx) > eps and step < MAX_STEPS:' : 'while abs(dx) > eps: (强烈建议叠加 max_steps)';
+        why = '命中 D4：不动点与浮点容差收敛属于条件驱动迭代，禁止使用 == / != 等值判停。';
+        tpl = 'step, MAX_STEPS = 0, 100\nwhile not math.isclose(cur, target, rel_tol=1e-9) and step < MAX_STEPS:\n    cur = improve(cur)\n    step += 1';
+      } else if (dState.d6 === 1 && dState.d2 === 0) {
+        rec = '向量化 / C 扩展替代 (NumPy / sum / itertools)';
+        why = '命中 D6 且无动态步长依赖：纯标量 Python 循环受限于字节码分发，应下沉至 C 层或 NumPy SIMD。';
+        tpl = 'import numpy as np\nresult = np.sum(arr * arr)';
+      } else if (dState.d1 === 0 && dState.d5 === 1) {
+        rec = 'for step in range(max_steps): ... else:';
+        why = '命中 D1=否 + D5=是：无天然迭代器但存在硬上限，for range(max_steps) 杜绝失控死循环。';
+        tpl = 'for step in range(MAX_STEPS):\n    if done(): break\nelse:\n    raise TimeoutError("max steps exceeded")';
+      } else if (dState.d1 === 0 || dState.d2 === 1) {
+        rec = 'while True: ... if stop: break';
+        why = '命中 D1=否 或 D2=是：下一步状态动态计算或无固定次数上限，采用 while 控制。';
+        tpl = 'while True:\n    state = step(state)\n    if is_terminal(state):\n        break';
+      }
+      decOutput.innerHTML = `
+        <div style="font-family:var(--font-sans); font-size:11.5px; color:var(--ink-muted); margin-bottom:4px;">引擎推荐语法结构</div>
+        <div style="font-family:var(--font-mono); font-size:13px; font-weight:700; color:var(--accent-blue); margin-bottom:6px;">${esc(rec)}</div>
+        <p style="font-size:12px; margin-bottom:6px;"><strong>推导链：</strong>${why}</p>
+        <div class="code-box" style="margin:0;"><div class="code-head"><span>最小标准模板</span><button class="copy-btn">复制</button></div><pre><code>${esc(tpl)}</code></pre></div>`;
+    }
+    document.getElementById('decQuestions').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-v]');
+      if (!b) return;
+      const g = b.closest('.dec-opts');
+      g.querySelectorAll('button').forEach(x => x.classList.remove('sel'));
+      b.classList.add('sel');
+      dState[g.dataset.d] = Number(b.dataset.v);
+      evalDecision();
+    });
+    evalDecision();
+
+    /* ========================================================================
+       7. INTERACTIVE STEP-BY-STEP DEBUGGER & ACADEMIC TRACE TABLE
+       ======================================================================== */
+    const MAX_STEPS = 40;
+    let dbgPreset = 'gcd', dbgSteps = [], dbgIdx = -1, dbgTimer = null;
+    let dbgCodeL = [], dbgCodeR = [];
+    const dbgParams = document.getElementById('dbgParams');
+    const dbgBody = document.getElementById('dbgBody');
+    const dbgCodePane = document.getElementById('dbgCodePane');
+    const dbgCodePaneRight = document.getElementById('dbgCodePaneRight');
+    const dbgCondBox = document.getElementById('dbgCondBox');
+    const dbgWatchBody = document.getElementById('dbgWatchBody');
+    const dbgStdout = document.getElementById('dbgStdout');
+    const dbgNote = document.getElementById('dbgNote');
+    const dbgStepText = document.getElementById('dbgStepText');
+    const dbgInvBadge = document.getElementById('dbgInvBadge');
+    const traceBody = document.getElementById('traceBody');
+    const btnDbgRun = document.getElementById('btnDbgRun');
+
+    function jsGcd(x, y) { x = Math.abs(x); y = Math.abs(y); while (y) { [x, y] = [y, x % y]; } return x; }
+
+    function buildTrace(preset) {
+      const steps = [];
+      let codeL = [], codeR = [], out = [];
+      const push = (ln, lnR, vars, mut, cond, inv, note, isBrk = false) => {
+        if (steps.length >= MAX_STEPS) return;
+        steps.push({ ln, lnR, vars: { ...vars }, mut, cond, inv, out: [...out], note, isBrk });
+      };
+
+      if (preset === 'gcd') {
+        let a0 = Number(document.getElementById('pGcdA')?.value ?? 48);
+        let b0 = Number(document.getElementById('pGcdB')?.value ?? 18);
+        a0 = Math.max(1, Math.min(999, a0)); b0 = Math.max(0, Math.min(999, b0));
+        const g0 = jsGcd(a0, b0);
+        codeL = [
+          `a, b = ${a0}, ${b0}`,
+          'while b != 0:',
+          '    a, b = b, a % b',
+          'print("gcd =", a)'
+        ];
+        let a = a0, b = b0, prevB = b0;
+        push(0, -1, { a: ['int', a], b: ['int', b] }, ['a','b'], '—', 'HOLD', `初始 gcd(${a},${b}) == ${g0}`);
+        while (steps.length < MAX_STEPS) {
+          const c = b !== 0;
+          push(1, -1, { a: ['int', a], b: ['int', b] }, [], `b != 0 -> ${c}`, jsGcd(a, b) === g0 ? 'HOLD' : 'VIOLATED', c ? '条件为真，进入循环体' : '条件为假，算法终止');
+          if (!c) break;
+          prevB = b;
+          [a, b] = [b, a % b];
+          const ok = jsGcd(a, b) === g0 && b < prevB;
+          push(2, -1, { a: ['int', a], b: ['int', b] }, ['a','b'], `变体 b: ${prevB} -> ${b}`, ok ? 'HOLD' : 'VIOLATED', `更新后满足 b 严格递减 (${b} < ${prevB}) 且不变式成立`);
+        }
+        out.push(`gcd = ${a}`);
+        push(3, -1, { a: ['int', a], b: ['int', b] }, [], 'EXIT', 'HOLD', `输出最终最大公约数 ${a}`);
+      } else if (preset === 'bsearch') {
+        const arr = [10, 22, 35, 47, 58, 70];
+        const target = Number(document.getElementById('pBsTarget')?.value ?? 35);
+        const mode = document.getElementById('pBsMode')?.value ?? 'ok';
+        codeL = [
+          'arr = [10, 22, 35, 47, 58, 70]',
+          `target = ${target}`,
+          'lo, hi = 0, len(arr)',
+          'while lo < hi:',
+          '    mid = (lo + hi) // 2',
+          '    if arr[mid] == target: print("FOUND", mid); break',
+          '    elif arr[mid] < target: ' + (mode === 'bad_lo' ? 'lo = mid  # BUG' : 'lo = mid + 1'),
+          '    else: ' + (mode === 'bad_hi' ? 'hi = mid - 1  # BUG' : 'hi = mid'),
+          'else: print("NOT FOUND")'
+        ];
+        let lo = 0, hi = arr.length, found = false;
+        push(2, -1, { lo: ['int', lo], hi: ['int', hi], target: ['int', target] }, ['lo','hi'], '—', 'HOLD', '初始化左闭右开区间 [0, 6)');
+        while (steps.length < MAX_STEPS) {
+          const c = lo < hi;
+          push(3, -1, { lo: ['int', lo], hi: ['int', hi] }, [], `lo < hi (${lo} < ${hi}) -> ${c}`, 'HOLD', c ? '区间非空' : '区间为空，跳转 else');
+          if (!c) break;
+          const mid = Math.floor((lo + hi) / 2);
+          push(4, -1, { lo: ['int', lo], hi: ['int', hi], mid: ['int', mid], 'a[mid]': ['int', arr[mid]] }, ['mid'], `arr[${mid}] = ${arr[mid]}`, 'HOLD', `中点 mid = ${mid}`);
+          if (arr[mid] === target) {
+            out.push(`FOUND ${mid}`);
+            push(5, -1, { lo: ['int', lo], hi: ['int', hi], mid: ['int', mid] }, [], 'MATCH -> break', 'HOLD', '命中目标，执行 break 跳过 else', true);
+            found = true; break;
+          } else if (arr[mid] < target) {
+            const nxt = mode === 'bad_lo' ? mid : mid + 1;
+            const stuck = nxt === lo;
+            lo = nxt;
+            push(6, -1, { lo: ['int', lo], hi: ['int', hi], mid: ['int', mid] }, ['lo'], `lo <- ${lo}`, stuck ? 'VIOLATED' : 'HOLD', stuck ? '差一死循环：lo 未严格推进！' : '收缩左边界');
+          } else {
+            hi = mode === 'bad_hi' ? mid - 1 : mid;
+            push(7, -1, { lo: ['int', lo], hi: ['int', hi], mid: ['int', mid] }, ['hi'], `hi <- ${hi}`, mode === 'bad_hi' ? 'VIOLATED' : 'HOLD', mode === 'bad_hi' ? '差一错误：可能跳过目标！' : '收缩右边界');
+          }
+        }
+        if (steps.length >= MAX_STEPS) {
+          push(3, -1, { lo: ['int', lo], hi: ['int', hi] }, [], 'WATCHDOG BREAK', 'VIOLATED', `达到 MAX_STEPS=${MAX_STEPS} 断路器拦截死循环`, true);
+        } else if (!found) {
+          out.push('NOT FOUND');
+          push(8, -1, { lo: ['int', lo], hi: ['int', hi] }, [], 'ELSE EXECUTED', 'HOLD', '未触发 break，进入 else 分支');
+        }
+      } else if (preset === 'prime') {
+        const n = Math.max(2, Math.min(97, Number(document.getElementById('pPrimeN')?.value ?? 15)));
+        codeL = [
+          `n = ${n}`,
+          'd = 2',
+          'while d * d <= n:',
+          '    if n % d == 0:',
+          '        print(n, "=", d, "*", n//d); break',
+          '    d += 1',
+          'else:',
+          '    print(n, "IS PRIME")'
+        ];
+        let d = 2, brk = false;
+        push(1, -1, { n: ['int', n], d: ['int', d] }, ['n','d'], '—', 'HOLD', `待测整数 n=${n}，起始因子 d=2`);
+        while (steps.length < MAX_STEPS) {
+          const c = d * d <= n;
+          push(2, -1, { n: ['int', n], d: ['int', d], 'd*d': ['int', d*d] }, [], `d*d <= n (${d*d} <= ${n}) -> ${c}`, 'HOLD', c ? '继续试除' : '自然耗尽 -> 进入 else');
+          if (!c) break;
+          if (n % d === 0) {
+            out.push(`${n} = ${d} * ${n/d}`);
+            push(4, -1, { n: ['int', n], d: ['int', d] }, [], 'n % d == 0 -> break', 'HOLD', '发现因子，break 跳过 else', true);
+            brk = true; break;
+          }
+          d += 1;
+          push(5, -1, { n: ['int', n], d: ['int', d] }, ['d'], `d <- ${d}`, 'HOLD', '未整除，推进因子 d');
+        }
+        if (!brk) {
+          out.push(`${n} IS PRIME`);
+          push(7, -1, { n: ['int', n], d: ['int', d] }, [], 'ELSE EXECUTED', 'HOLD', '无 break 自然退出，判定为素数');
+        }
+      } else if (preset === 'float') {
+        const fix = document.getElementById('pFloatMode')?.value === 'isclose';
+        codeL = [
+          'import math',
+          'x = 0.0',
+          fix ? 'while not math.isclose(x, 0.3, rel_tol=1e-9):' : 'while x != 0.3:  # IEEE 754 陷阱',
+          '    x += 0.1',
+          'print("DONE:", x)'
+        ];
+        let x = 0.0;
+        push(1, -1, { x: ['float', '0.0'] }, ['x'], '—', 'HOLD', '初始化浮点数 x = 0.0');
+        while (steps.length < MAX_STEPS) {
+          const c = fix ? Math.abs(x - 0.3) > 1e-9 : x !== 0.3;
+          push(2, -1, { x: ['float', x.toFixed(17).replace(/\.?0+$/, '') || '0'] }, [], `cond -> ${c}`, c || fix ? 'HOLD' : 'VIOLATED', c ? `x=${x}，继续累加` : '命中容差，正常终止');
+          if (!c) break;
+          x += 0.1;
+          push(3, -1, { x: ['float', String(x)] }, ['x'], `x += 0.1`, !fix && x > 0.31 ? 'VIOLATED' : 'HOLD', '二进制浮点无法精确表示 0.1');
+        }
+        if (steps.length >= MAX_STEPS) {
+          push(2, -1, { x: ['float', String(x)] }, [], 'WATCHDOG BREAK', 'VIOLATED', `触发 MAX_STEPS=${MAX_STEPS} 断路器拦截死循环！`, true);
+        } else {
+          out.push(`DONE: ${x}`);
+          push(4, -1, { x: ['float', String(x)] }, [], 'EXIT', 'HOLD', '安全退出');
+        }
+      } else if (preset === 'lockstep') {
+        codeL = [
+          'for x in [10, 20, 30]:',
+          '    print(x)',
+          'else:',
+          '    print("EXHAUSTED")'
+        ];
+        codeR = [
+          '_it = iter([10, 20, 30])',
+          'while True:',
+          '    try: x = next(_it)',
+          '    except StopIteration:',
+          '        print("EXHAUSTED"); break',
+          '    print(x)'
+        ];
+        const data = [10, 20, 30];
+        push(0, 0, { idx: ['int', 0] }, ['idx'], 'GET_ITER', 'HOLD', '获取列表迭代器 _it');
+        for (let i = 0; i < data.length; i++) {
+          const x = data[i];
+          push(0, 2, { idx: ['int', i], x: ['int', x] }, ['x'], `next(_it) -> ${x}`, 'HOLD', `FOR_ITER 与 next(_it) 同步取出 ${x}`);
+          out.push(String(x));
+          push(1, 5, { idx: ['int', i], x: ['int', x] }, [], 'STDOUT WRITE', 'HOLD', `执行循环体 print(${x})`);
+        }
+        push(2, 3, { idx: ['int', 3] }, [], 'StopIteration', 'HOLD', '迭代器耗尽，触发 StopIteration 进入 else');
+        out.push('EXHAUSTED');
+        push(3, 4, { idx: ['int', 3] }, [], 'ELSE / BREAK', 'HOLD', '打印 EXHAUSTED 并结束循环', true);
+      } else if (preset === 'bfs') {
+        const tree = { A: ['B', 'C'], B: ['D'], C: ['E'], D: [], E: [] };
+        codeL = [
+          'q = deque(["A"])',
+          'while q:',
+          '    u = q.popleft()',
+          '    print("VISIT", u)',
+          '    q.extend(children[u])'
+        ];
+        const q = ['A'];
+        push(0, -1, { q: ['deque', '["A"]'] }, ['q'], '—', 'HOLD', '根节点 A 入队');
+        while (steps.length < MAX_STEPS) {
+          const c = q.length > 0;
+          push(1, -1, { q: ['deque', JSON.stringify(q)] }, [], `bool(q) -> ${c}`, 'HOLD', c ? '队列非空' : '队列为空，BFS 结束');
+          if (!c) break;
+          const u = q.shift();
+          push(2, -1, { u: ['str', `"${u}"`], q: ['deque', JSON.stringify(q)] }, ['u','q'], 'popleft()', 'HOLD', `队首节点 ${u} 出队`);
+          out.push(`VISIT ${u}`);
+          push(3, -1, { u: ['str', `"${u}"`], q: ['deque', JSON.stringify(q)] }, [], 'STDOUT', 'HOLD', `访问节点 ${u}`);
+          if (tree[u].length) {
+            q.push(...tree[u]);
+            push(4, -1, { u: ['str', `"${u}"`], q: ['deque', JSON.stringify(q)] }, ['q'], 'extend()', 'HOLD', `动态追加子节点 ${JSON.stringify(tree[u])}`);
+          }
+        }
+      }
+      return { codeL, codeR, steps };
+    }
+
+    function renderDbgParams(p) {
+      if (p === 'gcd') {
+        dbgParams.innerHTML = `参数：<label>a = <input type="number" id="pGcdA" value="48" min="1" max="999"></label><label>b = <input type="number" id="pGcdB" value="18" min="0" max="999"></label><button class="act-btn" id="btnApplyParam">应用</button>`;
+      } else if (p === 'bsearch') {
+        dbgParams.innerHTML = `参数：<label>target = <input type="number" id="pBsTarget" value="35"></label> <select id="pBsMode"><option value="ok">正确: [lo, hi)</option><option value="bad_hi">差一陷阱: hi = mid - 1</option><option value="bad_lo">死循环陷阱: lo = mid</option></select><button class="act-btn" id="btnApplyParam">应用</button>`;
+      } else if (p === 'prime') {
+        dbgParams.innerHTML = `参数：<label>待测 n = <input type="number" id="pPrimeN" value="15" min="2" max="97"></label><button class="act-btn" id="btnApplyParam">应用</button>`;
+      } else if (p === 'float') {
+        dbgParams.innerHTML = `模式：<select id="pFloatMode"><option value="trap">陷阱: x != 0.3</option><option value="isclose">修复: math.isclose(x, 0.3)</option></select><button class="act-btn" id="btnApplyParam">应用</button>`;
+      } else if (p === 'lockstep') {
+        dbgParams.innerHTML = '锁步双栏模式：左栏执行原始 <code>for</code>，右栏同步执行等价脱糖 <code>while</code>。';
+      } else {
+        dbgParams.innerHTML = '示例树：A → [B, C], B → [D], C → [E]，动态展示 <code>deque</code> 队列变化。';
+      }
+      const apply = document.getElementById('btnApplyParam');
+      if (apply) apply.addEventListener('click', () => initDbg(p, true));
+    }
+
+    function stopDbg() {
+      if (dbgTimer) { clearInterval(dbgTimer); dbgTimer = null; btnDbgRun.textContent = '[运行]'; }
+    }
+
+    function initDbg(preset, keepParams = false) {
+      stopDbg();
+      dbgPreset = preset;
+      if (!keepParams) renderDbgParams(preset);
+      const built = buildTrace(preset);
+      dbgCodeL = built.codeL; dbgCodeR = built.codeR; dbgSteps = built.steps;
+      dbgIdx = -1;
+      const isLock = dbgCodeR.length > 0;
+      dbgBody.classList.toggle('lockstep', isLock);
+      dbgCodePaneRight.style.display = isLock ? 'block' : 'none';
+      dbgCodePane.innerHTML = dbgCodeL.map((l, i) => `<div class="dbg-line" data-l="${i}"><span class="dbg-ln">${i+1}</span><span>${esc(l)}</span></div>`).join('');
+      if (isLock) {
+        dbgCodePaneRight.innerHTML = dbgCodeR.map((l, i) => `<div class="dbg-line" data-r="${i}"><span class="dbg-ln">${i+1}</span><span>${esc(l)}</span></div>`).join('');
+      }
+      renderDbg();
+    }
+
+    function renderDbg() {
+      dbgStepText.textContent = `Step ${dbgIdx + 1} / ${dbgSteps.length}`;
+      document.querySelectorAll('.dbg-line').forEach(el => el.classList.remove('cur', 'brk'));
+      if (dbgIdx < 0) {
+        dbgCondBox.textContent = '—';
+        dbgInvBadge.textContent = 'INV: IDLE';
+        dbgInvBadge.className = 'tag';
+        dbgWatchBody.innerHTML = '<tr><td colspan="4" style="color:var(--ink-muted);">点击 [单步 ▸] 初始化栈帧</td></tr>';
+        dbgStdout.textContent = '(empty)';
+        dbgNote.textContent = '点击 [单步 ▸] 开始追踪。';
+        traceBody.innerHTML = '';
+        return;
+      }
+      const st = dbgSteps[dbgIdx];
+      const prevVars = dbgIdx > 0 ? dbgSteps[dbgIdx - 1].vars : {};
+      const elL = dbgCodePane.querySelector(`[data-l="${st.ln}"]`);
+      if (elL) elL.classList.add(st.isBrk ? 'brk' : 'cur');
+      if (st.lnR >= 0) {
+        const elR = dbgCodePaneRight.querySelector(`[data-r="${st.lnR}"]`);
+        if (elR) elR.classList.add(st.isBrk ? 'brk' : 'cur');
+      }
+      dbgCondBox.textContent = st.cond;
+      dbgInvBadge.textContent = `INV: ${st.inv}`;
+      dbgInvBadge.className = st.inv === 'HOLD' ? 'tag green' : 'tag red';
+      dbgWatchBody.innerHTML = Object.entries(st.vars).map(([k, [tp, val]]) => {
+        const pv = prevVars[k] ? prevVars[k][1] : '—';
+        const isMut = st.mut.includes(k);
+        return `<tr><td><strong>${esc(k)}</strong></td><td>${tp}</td><td class="${isMut ? 'mut-cell' : ''}">${esc(val)}</td><td>${esc(pv)}</td></tr>`;
+      }).join('');
+      dbgStdout.textContent = st.out.length ? st.out.join('\n') : '(empty)';
+      dbgNote.textContent = st.note;
+
+      traceBody.innerHTML = dbgSteps.slice(0, dbgIdx + 1).map((s, idx) => {
+        const snap = Object.entries(s.vars).map(([k, v]) => `${k}=${v[1]}`).join(', ');
+        return `<tr><td>${idx+1}</td><td>L${s.ln+1}</td><td>${esc(snap)}</td><td>${esc(s.cond)}</td><td>${esc(s.note)}</td></tr>`;
+      }).join('');
+    }
+
+    document.getElementById('dbgPresetTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('.tab-btn');
+      if (!b) return;
+      document.querySelectorAll('#dbgPresetTabs .tab-btn').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      initDbg(b.dataset.preset);
+    });
+    document.getElementById('btnDbgReset').addEventListener('click', () => { stopDbg(); dbgIdx = -1; renderDbg(); });
+    document.getElementById('btnDbgPrev').addEventListener('click', () => { stopDbg(); if (dbgIdx >= 0) { dbgIdx--; renderDbg(); } });
+    document.getElementById('btnDbgNext').addEventListener('click', () => { stopDbg(); if (dbgIdx < dbgSteps.length - 1) { dbgIdx++; renderDbg(); } });
+    btnDbgRun.addEventListener('click', () => {
+      if (dbgTimer) return stopDbg();
+      if (dbgIdx >= dbgSteps.length - 1) dbgIdx = -1;
+      btnDbgRun.textContent = '[暂停]';
+      const ms = Number(document.getElementById('dbgSpeed').value);
+      dbgTimer = setInterval(() => {
+        if (dbgIdx < dbgSteps.length - 1) { dbgIdx++; renderDbg(); }
+        else stopDbg();
+      }, ms);
+    });
+    document.getElementById('btnToggleTrace').addEventListener('click', (e) => {
+      const c = document.getElementById('traceTableContainer');
+      const hide = c.style.display !== 'none';
+      c.style.display = hide ? 'none' : 'block';
+      e.target.textContent = hide ? '[展开]' : '[收起]';
+    });
+    document.getElementById('btnCopyTrace').addEventListener('click', () => {
+      if (dbgIdx < 0) return showToast('尚无追踪步骤');
+      const rows = ['| Step | Line | 变量快照 | 条件真值 | 说明 |', '|---|---|---|---|---|'];
+      dbgSteps.slice(0, dbgIdx + 1).forEach((s, idx) => {
+        const snap = Object.entries(s.vars).map(([k, v]) => `${k}=${v[1]}`).join(', ');
+        rows.push(`| ${idx+1} | L${s.ln+1} | ${snap} | ${s.cond} | ${s.note} |`);
+      });
+      copyText(rows.join('\n'));
+    });
+    initDbg('gcd');
+
+    /* ========================================================================
+       8.1 12-BUG TAXONOMY
+       ======================================================================== */
+    const bugs = [
+      { id: 1, cat: 'loop', name: '遗漏更新变量', bad: 'while i < 5: print(i)', why: '条件涉及的状态变量从未变动', fix: '补齐 i += 1 或改用 for range(5)' },
+      { id: 2, cat: 'loop', name: 'continue 跳过更新', bad: 'if cond: continue\ni += 1', why: '回跳顶部导致更新语句被跳过', fix: '将 i += 1 移至 continue 之前' },
+      { id: 3, cat: 'loop', name: 'IEEE 754 浮点等值', bad: 'while x != 0.3: x += 0.1', why: '0.1 二进制表示误差永不等于 0.3', fix: '改用 math.isclose() 或 Decimal' },
+      { id: 4, cat: 'loop', name: '开闭区间差一错误', bad: 'lo, hi = 0, len(a)\nwhile lo <= hi:', why: '混用 [lo,hi) 初值与 [lo,hi] 判停', fix: '统一保持 [lo, hi) 与 lo < hi' },
+      { id: 5, cat: 'sem', name: '海象运算符优先级', bad: 'while s := f.read(8) != "":', why: '!= 优先级高于 :=，s 为 bool', fix: '加括号: (s := f.read(8)) != ""' },
+      { id: 6, cat: 'mut', name: '遍历中 remove 跳项', bad: 'for x in a: a.remove(x)', why: '底层索引递增同时元素左移', fix: 'while 显式游标或列表推导式' },
+      { id: 7, cat: 'loop', name: '分支吞掉退出条件', bad: 'if a: ... elif b: pass', why: '特定分支未推进收敛变量', fix: '审查全部路径单调性并加 max_iter' },
+      { id: 8, cat: 'sem', name: '误解 while...else', bad: '# 以为 0 次迭代不进 else', why: 'else 仅在无 break 时触发', fix: '确认语义为 no-break 或用早返回' },
+      { id: 9, cat: 'sem', name: '误认 break 跨层', bad: 'while a:\n  while b: break', why: 'break 仅终止最内层循环', fix: '封装函数用 return 跳出多层' },
+      { id: 10, cat: 'mut', name: 'finally 吞掉异常', bad: 'finally: break', why: 'PEP 765: 退出控制流覆盖原异常', fix: '避免在 finally 中 break/return' },
+      { id: 11, cat: 'sem', name: '变量外泄覆盖', bad: 'while (x := next()): ...', why: 'Python 无块级作用域', fix: '使用独立变量名或函数封装' },
+      { id: 12, cat: 'sem', name: '伪 Falsy 对象永真', bad: 'while "False": / while iter([]):', why: '非空字符串与迭代器恒为 True', fix: '显式比较状态值或用 next()' }
+    ];
+    const bugTableBody = document.getElementById('bugTableBody');
+    function renderBugs(cat) {
+      const list = cat === 'all' ? bugs : bugs.filter(b => b.cat === cat);
+      bugTableBody.innerHTML = list.map(b =>
+        `<tr><td>${b.id}</td><td><strong>${b.name}</strong></td><td><code>${esc(b.bad)}</code></td><td>${b.why}</td><td>${b.fix}</td></tr>`
+      ).join('');
+    }
+    document.getElementById('bugFilterBar').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-bcat]');
+      if (!b) return;
+      document.querySelectorAll('[data-bcat]').forEach(x => x.classList.toggle('active', x === b));
+      renderBugs(b.dataset.bcat);
+    });
+    renderBugs('all');
+
+    /* ========================================================================
+       8.2 10-POINT CODE REVIEW CHECKLIST
+       ======================================================================== */
+    const chkItems = [
+      '是否已优先评估可否用 for / enumerate / zip / 生成器替代当前 while？',
+      '所有分支路径（尤其是 continue 之前）是否都单调推进了终止状态？',
+      '是否存在浮点数 == / != 等值判停（应改用 math.isclose / Decimal）？',
+      '外部 I/O 轮询或数值收敛是否设置了 max_iters 或 time.monotonic() 超时熔断？',
+      '使用海象运算符 := 时是否已用括号明确比较运算符优先级？',
+      '区间边界是否严格一致（[lo, hi) 对应 lo < hi / hi = mid）？',
+      '队列消费是否使用 collections.deque.popleft() 而非 list.pop(0)？',
+      '是否避免了在 finally 子句内使用 break / continue / return（PEP 765）？',
+      '上下文管理器 with 是否已正确置于循环之外避免重复打开/关闭资源？',
+      '异步 while 轮询中是否包含 await asyncio.sleep() 让出事件循环？'
+    ];
+    const chkList = document.getElementById('chkList');
+    const chkProgress = document.getElementById('chkProgress');
+    chkList.innerHTML = chkItems.map((t, i) =>
+      `<label class="chk-row"><input type="checkbox" class="rv-chk" data-i="${i}"><span>${i+1}. ${t}</span></label>`
+    ).join('');
+    function updateChk() {
+      const n = document.querySelectorAll('.rv-chk:checked').length;
+      chkProgress.textContent = `已完成：${n} / ${chkItems.length}`;
+    }
+    chkList.addEventListener('change', updateChk);
+    document.getElementById('btnChkAll').addEventListener('click', () => { document.querySelectorAll('.rv-chk').forEach(c => c.checked = true); updateChk(); });
+    document.getElementById('btnChkReset').addEventListener('click', () => { document.querySelectorAll('.rv-chk').forEach(c => c.checked = false); updateChk(); });
+    document.getElementById('btnChkCopy').addEventListener('click', () => {
+      const md = chkItems.map((t, i) => `- [${document.querySelectorAll('.rv-chk')[i].checked ? 'x' : ' '}] ${t}`).join('\n');
+      copyText(md);
+    });
+
+    /* ========================================================================
+       8.3 8-QUESTION ACADEMIC DIAGNOSTIC QUIZ
+       ======================================================================== */
+    const quizData = [
+      { q: '1. 当 while 条件初始即为 False（执行 0 次迭代），else 分支是否执行？', opts: ['A. 执行', 'B. 不执行', 'C. 抛 SyntaxError'], ans: 0, ref: '#sec-2-2', exp: 'else 的精确语义是 no-break（未触发 break 而自然退出），0 次迭代同样满足无 break 条件。' },
+      { q: '2. 以下哪项在 Python 中 bool(x) 为 True？', opts: ['A. range(0)', 'B. Decimal(0)', 'C. iter([])'], ans: 2, ref: '#sec-1-3', exp: '空迭代器未定义 __bool__ 与 __len__，按决策链第 5 步恒返回 True。' },
+      { q: '3. 执行 while n := len("abc") > 0: 时，变量 n 的值为：', opts: ['A. 3', 'B. True', 'C. "abc"'], ans: 1, ref: '#sec-3-2', exp: '> 优先级高于 :=，等价于 n := (len("abc") > 0)，绑定为 True。' },
+      { q: '4. 在 Python 3.12 字节码中，for 循环相比 while 减少开销的关键指令是：', opts: ['A. POP_JUMP_IF_FALSE', 'B. FOR_ITER', 'C. LOAD_FAST'], ans: 1, ref: '#sec-5-1', exp: 'FOR_ITER 在 C 层融合完成“取下一项 + StopIteration 边界跳转”。' },
+      { q: '5. 欧几里得算法 while b != 0: a, b = b, a % b 的终止性良基变体函数是：', opts: ['A. a', 'B. b', 'C. a + b'], ans: 1, ref: '#sec-4-2', exp: '由于 0 <= a % b < b，非负整数 b 每次迭代严格递减，保证必然终止。' },
+      { q: '6. Python 3.14 (PEP 765) 对在 finally 块中使用 break/return 的处理是：', opts: ['A. 静默允许', 'B. 发出 SyntaxWarning', 'C. 自动重新抛出异常'], ans: 1, ref: '#sec-3-3', exp: 'PEP 765 旨在警示 finally 中退出循环语句会静默吞没原异常。' },
+      { q: '7. 将 for x in it: body() else: fallback() 脱糖为 while True 后，fallback() 应置于：', opts: ['A. while True 之后', 'B. except StopIteration 分支内', 'C. finally 块内'], ans: 1, ref: '#sec-6-2', exp: '仅当迭代器自然耗尽抛出 StopIteration 时才应执行 fallback()，body 内 break 须旁路之。' },
+      { q: '8. 对 while x != 0.3: x += 0.1 的正确工程修复是：', opts: ['A. 改为 while x < 0.3', 'B. 使用 math.isclose(x, 0.3) 或 Decimal', 'C. 改为 x += 0.01'], ans: 1, ref: '#sec-4-4', exp: '二进制浮点无法精确表示十进制小数，必须引入容差函数或定点十进制类型。' }
+    ];
+    const quizContainer = document.getElementById('quizContainer');
+    const quizSummary = document.getElementById('quizSummary');
+    let qScore = 0;
+
+    function initQuiz() {
+      qScore = 0;
+      quizSummary.textContent = `总分：0 / ${quizData.length}`;
+      quizContainer.innerHTML = quizData.map((it, qi) => `
+        <div class="quiz-card" data-qi="${qi}">
+          <div style="font-weight:700; font-size:13px;">${it.q}</div>
+          ${it.opts.map((o, oi) => `<button class="q-opt" data-oi="${oi}">${o}</button>`).join('')}
+          <div class="q-exp"><strong>解析：</strong>${it.exp} <a href="${it.ref}" style="color:var(--accent-blue); margin-left:6px;">[跳转对应小节]</a></div>
+        </div>`).join('');
+    }
+    quizContainer.addEventListener('click', (e) => {
+      const btn = e.target.closest('.q-opt');
+      if (!btn || btn.disabled) return;
+      const card = btn.closest('.quiz-card');
+      const it = quizData[Number(card.dataset.qi)];
+      const oi = Number(btn.dataset.oi);
+      card.querySelectorAll('.q-opt').forEach(b => b.disabled = true);
+      if (oi === it.ans) {
+        btn.classList.add('correct');
+        qScore++;
+        quizSummary.textContent = `总分：${qScore} / ${quizData.length}`;
+      } else {
+        btn.classList.add('wrong');
+        card.querySelectorAll('.q-opt')[it.ans].classList.add('correct');
+      }
+      card.querySelector('.q-exp').classList.add('show');
+    });
+    document.getElementById('btnQuizReset').addEventListener('click', initQuiz);
+    initQuiz();
+  </script>
+</body>
+</html>
